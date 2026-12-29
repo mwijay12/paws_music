@@ -143,7 +143,7 @@ paws_music/
 │   ├── main.dart                             # CrashReporter, ImageCache bounds, PawsMediaSessionService.init
 │   ├── app.dart                              # Material You dynamic theming, handoff guard, MaterialApp.router
 │   ├── core/
-│   │   ├── constants/app_constants.dart      # AppConstants (2.0.2) & AppRoutes
+│   │   ├── constants/app_constants.dart      # AppConstants (2.0.4) & AppRoutes
 │   │   ├── l10n/app_strings.dart             # Bilingual EN / VI strings
 │   │   ├── routes/app_router.dart            # GoRouter, adaptive AppShell (Pill / NavigationRail)
 │   │   ├── services/                         # audio, backup, database, device, diagnostics, discord, jam, lyrics, media, metadata, music, scrobble, update, youtube
@@ -168,7 +168,7 @@ paws_music/
 
 ## 🛠️ Development & Verification
 
-Latest local verification for `v2.0.3+24`: **0** analyzer issues, **680** Flutter tests passing across **62** `*_test.dart` files (**69.32%** line coverage, `25,300/36,497` vs `60%` gate), **24** native Kotlin JUnit `@Test` methods across **5** test files (`:app:testDebugUnitTest` BUILD SUCCESSFUL), and **15** Python CI script tests across **2** files. Previous CI baseline on `v2.0.2+23`: `Android CI` [`#51754165539`](https://github.com/quocdv-cat/paws_music/actions/runs/51754165539) (**664** tests, **69.62%** coverage).
+Latest test baseline for `v2.0.4+4025` (unit/widget baseline carried from `v2.0.3+24`): **0** analyzer issues, **680** Flutter tests passing across **62** `*_test.dart` files (**69.32%** line coverage, `25,300/36,497` vs `60%` gate), **24** native Kotlin JUnit `@Test` methods across **5** test files (`:app:testDebugUnitTest` BUILD SUCCESSFUL), and Python CI script unit tests under `scripts/ci/`. Previous CI baseline on `v2.0.2+23`: `Android CI` [`#51754165539`](https://github.com/quocdv-cat/paws_music/actions/runs/51754165539) (**664** tests, **69.62%** coverage).
 
 ```powershell
 # Static analysis
@@ -180,6 +180,9 @@ python scripts/ci/check_coverage.py coverage/lcov.info
 
 # Run native Android Kotlin/Java unit tests
 cd android; .\gradlew.bat :app:testDebugUnitTest; cd ..
+
+# Run Android emulator integration smoke test
+flutter test integration_test/app_smoke_test.dart -d <emulator-id>
 
 # Build signed universal + split-ABI release APKs and AAB
 flutter build apk --release
@@ -196,7 +199,7 @@ dart run tool/sign_ota_manifest.dart verify --manifest update/manifest.json --pu
 
 This repository enforces a strict **Production Documentation Allowlist** via CI and Git hooks (see [`CONTRIBUTING.md`](CONTRIBUTING.md#5-production-documentation-policy-strict-allowlist)). Only the following production documents are permitted:
 
-- **[CHANGELOG.md](CHANGELOG.md)** — Release history (`v1.1.0` – `v2.0.2+23`) and `[Unreleased]` tracking
+- **[CHANGELOG.md](CHANGELOG.md)** — Release history (`v1.1.0` – `v2.0.4+4025`) and `[Unreleased]` tracking
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — Development setup, PR workflow, testing, security restrictions, and documentation policy
 - **[In-App Update & Key Governance Guide](docs/IN_APP_UPDATE_GUIDE.md)** — Ed25519 OTA architecture, signing CLI, key rotation/revocation, and rollback SOP
 - **[ADR-001: Application Identity](docs/decisions/ADR-001-APPLICATION-IDENTITY.md)** — Package ID decision (`com.example.paws_music`) and GitHub APK vs Google Play Store policy boundaries
