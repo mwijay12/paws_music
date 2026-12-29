@@ -1761,6 +1761,22 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         );
       }
 
+      if (paginatedState.error != null && paginatedState.songs.isEmpty) {
+        return SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 185),
+          sliver: SliverToBoxAdapter(
+            child: ErrorStateView(
+              title: strings.libraryLoadSongsError,
+              message: paginatedState.error.toString(),
+              error: paginatedState.error,
+              strings: strings,
+              onRetry: () =>
+                  ref.read(paginatedLibrarySongsProvider.notifier).refresh(),
+            ),
+          ),
+        );
+      }
+
       final pagedSongs = paginatedState.songs;
       if (pagedSongs.isEmpty) {
         return SliverPadding(
@@ -2209,6 +2225,17 @@ class _SubSongListPage extends ConsumerWidget {
       final paginatedState = ref.watch(paginatedLibrarySongsProvider);
       if (paginatedState.isLoadingInitial && paginatedState.songs.isEmpty) {
         return const SongListSkeleton(itemCount: 6);
+      }
+
+      if (paginatedState.error != null && paginatedState.songs.isEmpty) {
+        return ErrorStateView(
+          title: strings.libraryLoadSongsError,
+          message: paginatedState.error.toString(),
+          error: paginatedState.error,
+          strings: strings,
+          onRetry: () =>
+              ref.read(paginatedLibrarySongsProvider.notifier).refresh(),
+        );
       }
 
       final list = paginatedState.songs

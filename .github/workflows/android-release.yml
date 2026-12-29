@@ -86,14 +86,29 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Enforce Production Documentation Policy
+        run: python3 scripts/ci/check_docs_policy.py --mode repo --check-links
+
       - name: Install Flutter dependencies
         run: flutter pub get
 
       - name: Run Flutter static analysis
         run: flutter analyze --no-pub
 
-      - name: Run Flutter unit and widget tests
-        run: flutter test --no-pub
+      - name: Run CI script unit tests
+        run: python3 -m unittest discover -s scripts/ci -p "test_*.py" -v
+
+      - name: Run Flutter unit and widget tests with coverage
+        run: flutter test --no-pub --coverage
+
+      - name: Enforce Flutter coverage threshold
+        run: python3 scripts/ci/check_coverage.py --lcov coverage/lcov.info --threshold 60 --json-out coverage/coverage-summary.json
+
+      - name: Run Android :app debug unit tests
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest
 
       - name: Build signed Release APKs (Universal + Split-ABI) and App Bundle
         env:
@@ -148,6 +163,13 @@ jobs:
           done
           echo "PASS: All 4 APKs share unified versionCode=$expected_version_code and pinned cert SHA-256."
           echo "APK_CERT_SHA256=$EXPECTED_CERT_SHA256" >> "$GITHUB_ENV"
+
+      - name: Verify OTA manifest parity when manifest targets this release version
+        run: |
+          python3 scripts/ci/check_ota_manifest_parity.py \
+            --manifest update/manifest.json \
+            --apk build/app/outputs/flutter-apk/app-release.apk \
+            --tag "${GITHUB_REF_NAME}"
 
       - name: Verify AAB signature & APK/AAB signer parity with jarsigner/keytool
         run: |
