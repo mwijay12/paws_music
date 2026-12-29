@@ -12,7 +12,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [2.0.3+24] — 2026-12-29
 
-**Git Tag:** [`v2.0.3`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.3) | **Verification:** `680` Flutter tests across `62` files (`69.32%` line coverage, `25,300/36,497`), `24` Kotlin JUnit, `15` Python CI tests, docs policy PASS | **Release APK:** `84,093,839` bytes (`sha256: d1ca0d34ea0b646c1cfcd10fa6d6dce7b7666bb4f8395ccd9edf288e4672bfd9`)
+**Git Tag:** [`v2.0.3`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.3) (`e8e2a2f`, `Android Release` [`#52447616261`](https://github.com/quocdv-cat/paws_music/actions/runs/52447616261)) | **CI:** `Android CI` [`#52447607319`](https://github.com/quocdv-cat/paws_music/actions/runs/52447607319) (`680` Flutter tests, `69.32%` local coverage, `24` Kotlin JUnit, `15` Python CI tests), `Production Docs Policy` [`#52447607333`](https://github.com/quocdv-cat/paws_music/actions/runs/52447607333) | **CI Release APK:** `84,093,739` bytes (`sha256: 9c8f88f8a54ddcc69953f22211bedc74c2439e04ef25bc6a0311ae90182ef059`)
 
 ### Fixed & Improved
 - **Playback Equalizer Crash Fix (`NullPointerException`):**

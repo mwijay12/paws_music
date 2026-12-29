@@ -45,26 +45,26 @@ Per [`ADR-001`](decisions/ADR-001-APPLICATION-IDENTITY.md) (Option A), Paws Musi
 | :--- | :--- | :--- |
 | **`applicationId`** | `com.example.paws_music` | Requires globally unique reverse-DNS ID (Play rejects `com.example.*`) |
 | **`REQUEST_INSTALL_PACKAGES`** | Declared in `AndroidManifest.xml` to launch `FileProvider` APK installs | Heavily restricted by Google Play Device/Network Abuse policy; self-updating APKs are rejected |
-| **Update Delivery** | Ed25519 manifest (`update/manifest.json`) + `app-release.apk` (`83,897,095` bytes / `~80.0 MiB` in CI release `v2.0.2`, plus split-ABI APKs) | Google Play App Bundle (`app-release.aab`) delivery & Play In-App Updates |
+| **Update Delivery** | Ed25519 manifest (`update/manifest.json`) + `app-release.apk` (`84,093,739` bytes / `~80.2 MiB` in CI release `v2.0.3`, plus split-ABI APKs with unified `versionCode`) | Google Play App Bundle (`app-release.aab`) delivery & Play In-App Updates |
 | **Upgrade Continuity** | Enforced by Android `PackageManager` + `MainActivity.verifyApkInternal` (`pkgMatches` & cert SHA-256 equality) | Managed by Play App Signing key; cannot cross-install between `com.example.*` and a new ID |
 
 ---
 
 ## 3. Manifest Schema (`schemaVersion: 1`) & Canonical Payload
 
-Current schema in [`update/manifest.json`](../update/manifest.json) (CI release `v2.0.2+23` structure; values must always match the published GitHub Release `SHA256SUMS.txt`):
+Current schema in [`update/manifest.json`](../update/manifest.json) (CI release `v2.0.3+24` structure; values must always match the published GitHub Release `SHA256SUMS.txt`):
 
 ```json
 {
   "schemaVersion": 1,
-  "versionCode": 23,
-  "versionName": "2.0.2",
+  "versionCode": 24,
+  "versionName": "2.0.3",
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.2/app-release.apk",
+  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.3/app-release.apk",
   "sha256": "<64_HEX_CHARACTERS_FROM_CI_SHA256SUMS>",
-  "fileSize": 83897095,
-  "releaseDate": "2026-12-25",
-  "expiresAt": "2027-03-25T00:00:00Z",
+  "fileSize": 84093739,
+  "releaseDate": "2026-12-29",
+  "expiresAt": "2027-03-29T00:00:00Z",
   "changelog": [
     "Release summary item 1"
   ],
@@ -76,6 +76,9 @@ Current schema in [`update/manifest.json`](../update/manifest.json) (CI release 
 
 > [!WARNING]
 > **Operational Guardrail — Sign Only From the Final CI Release APK:** Always compute `sha256` and `fileSize` from the **final CI-built** GitHub Release `app-release.apk` (`SHA256SUMS.txt`), **never** from a pre-push local build. Pre-push local signing can cause byte-level differences (e.g., 100-byte mismatch) that trigger `checksumMismatch` for live OTA clients.
+
+> [!NOTE]
+> **Unified `versionCode` Across Universal & Split-ABI APKs (from `main` post-`v2.0.3`):** Flutter's `--split-per-abi` normally adds ABI offsets (`+1000` for `armeabi-v7a`, `+2000` for `arm64-v8a`, `+4000` for `x86_64`), which caused `INSTALL_FAILED_VERSION_DOWNGRADE` when upgrading a split-ABI install with the universal OTA APK (`app-release.apk`). `android/app/build.gradle.kts` now overrides `output.versionCodeOverride` back to `mergedFlavor.versionCode` for all outputs, and `.github/workflows/android-release.yml` enforces `versionCode` parity across all 4 APKs via `aapt2`.
 
 ### Canonical Signature Payload (`OtaCanonicalPayload`)
 - **Domain Prefix:** `PAWS_MUSIC_OTA_MANIFEST_V1\n`

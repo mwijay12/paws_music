@@ -106,14 +106,16 @@ jobs:
           flutter build apk --release --split-per-abi
           flutter build appbundle --release
 
-      - name: Verify APK signatures & pinned certificate SHA-256 with apksigner
+      - name: Verify APK signatures, versionCode parity & pinned certificate SHA-256
         run: |
           sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           apksigner_bin=$(find "$sdk_root/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
-          if [ -z "$apksigner_bin" ]; then
-            echo "ERROR: apksigner binary not found under $sdk_root/build-tools"
+          aapt2_bin=$(find "$sdk_root/build-tools" -maxdepth 2 -type f -name aapt2 | sort -V | tail -n 1)
+          if [ -z "$apksigner_bin" ] || [ -z "$aapt2_bin" ]; then
+            echo "ERROR: apksigner or aapt2 binary not found under $sdk_root/build-tools"
             exit 1
           fi
+          expected_version_code=""
           for apk_path in \
             build/app/outputs/flutter-apk/app-release.apk \
             build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
@@ -131,7 +133,20 @@ jobs:
               echo "ERROR: $apk_path cert SHA-256 ($apk_sha256) does not match expected production cert ($EXPECTED_CERT_SHA256)."
               exit 1
             fi
+            apk_vc=$("$aapt2_bin" dump badging "$apk_path" | sed -nE "s/^package:.*versionCode='([0-9]+)'.*/\1/p" | head -n 1)
+            echo "versionCode=$apk_vc"
+            if [ -z "$apk_vc" ]; then
+              echo "ERROR: Could not extract versionCode from $apk_path."
+              exit 1
+            fi
+            if [ -z "$expected_version_code" ]; then
+              expected_version_code="$apk_vc"
+            elif [ "$apk_vc" != "$expected_version_code" ]; then
+              echo "ERROR: $apk_path versionCode ($apk_vc) differs from universal APK versionCode ($expected_version_code)."
+              exit 1
+            fi
           done
+          echo "PASS: All 4 APKs share unified versionCode=$expected_version_code and pinned cert SHA-256."
           echo "APK_CERT_SHA256=$EXPECTED_CERT_SHA256" >> "$GITHUB_ENV"
 
       - name: Verify AAB signature & APK/AAB signer parity with jarsigner/keytool

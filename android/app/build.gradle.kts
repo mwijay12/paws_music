@@ -140,6 +140,21 @@ android {
     }
 }
 
+// Unify versionCode across universal and split-ABI APKs so users can upgrade
+// seamlessly between split-ABI and universal/OTA APKs without hitting
+// INSTALL_FAILED_VERSION_DOWNGRADE (ADR-001: GitHub Releases + OTA only).
+@Suppress("DEPRECATION")
+(extensions.findByName("android") as? com.android.build.gradle.AbstractAppExtension)
+    ?.applicationVariants
+    ?.configureEach {
+        val unifiedVersionCode = mergedFlavor.versionCode ?: flutter.versionCode
+        outputs.forEach { output ->
+            (output as? com.android.build.gradle.api.ApkVariantOutput)?.let { apkOutput ->
+                apkOutput.versionCodeOverride = unifiedVersionCode
+            }
+        }
+    }
+
 if (!hasReleaseSigningConfig) {
     val appProjectPath = path
     val releaseTaskPattern = Regex(

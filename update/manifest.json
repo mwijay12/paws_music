@@ -4,8 +4,8 @@
   "versionName": "2.0.3",
   "minimumSupportedVersionCode": 1,
   "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.3/app-release.apk",
-  "sha256": "D1CA0D34EA0B646C1CFCD10FA6D6DCE7B7666BB4F8395CCD9EDF288E4672BFD9",
-  "fileSize": 84093839,
+  "sha256": "9C8F88F8A54DDCC69953F22211BEDC74C2439E04EF25BC6A0311AE90182EF059",
+  "fileSize": 84093739,
   "releaseDate": "2026-12-29",
   "expiresAt": "2027-03-29T00:00:00Z",
   "changelog": [
@@ -18,5 +18,5 @@
   ],
   "signatureAlgorithm": "ed25519",
   "signingKeyId": "paws-ota-2026-01",
-  "manifestSignature": "ghUxLxiEoNj1w6Wl/JgGNrBmKq9iNJeRGwtitYQu6apkl+nduEXX9b2GnLbg53JK/AtW5iUOE0/tQaaw1ySyAQ=="
+  "manifestSignature": "rr0Gxdjvyidz/mxINwoHKWiAQ9lJ79N+ft0Q2ZiLFYVJElTEPNcMyytPunbjaJic4W4zs35Vd3ae+g4V15RSBg=="
 }
