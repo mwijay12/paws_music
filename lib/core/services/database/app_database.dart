@@ -138,77 +138,81 @@ class AppDatabase extends _$AppDatabase {
       );
 
   Future<void> _migrateToV3WithCascadeForeignKeys() async {
+    // SQLite ignores PRAGMA foreign_keys inside an active transaction, so
+    // toggle it strictly outside the atomic migration transaction.
     await customStatement('PRAGMA foreign_keys = OFF;');
     try {
-      // Purge orphaned rows before adding FK constraints.
-      await customStatement(
-        'DELETE FROM playlist_entries '
-        'WHERE playlist_id NOT IN (SELECT id FROM playlists) '
-        'OR song_id NOT IN (SELECT id FROM music_songs);',
-      );
-      await customStatement(
-        'DELETE FROM recently_played_history '
-        'WHERE song_id NOT IN (SELECT id FROM music_songs);',
-      );
-      await customStatement(
-        'DELETE FROM playback_positions '
-        'WHERE song_id NOT IN (SELECT id FROM music_songs);',
-      );
-
-      // Rebuild playlist_entries with ON DELETE CASCADE
-      await customStatement('DROP TABLE IF EXISTS playlist_entries_new;');
-      await customStatement('''
-        CREATE TABLE playlist_entries_new (
-          playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-          song_id TEXT NOT NULL REFERENCES music_songs(id) ON DELETE CASCADE,
-          position INTEGER NOT NULL DEFAULT 0,
-          PRIMARY KEY (playlist_id, song_id)
+      await transaction(() async {
+        // Purge orphaned rows before adding FK constraints.
+        await customStatement(
+          'DELETE FROM playlist_entries '
+          'WHERE playlist_id NOT IN (SELECT id FROM playlists) '
+          'OR song_id NOT IN (SELECT id FROM music_songs);',
         );
-      ''');
-      await customStatement(
-        'INSERT OR IGNORE INTO playlist_entries_new (playlist_id, song_id, position) '
-        'SELECT playlist_id, song_id, position FROM playlist_entries;',
-      );
-      await customStatement('DROP TABLE playlist_entries;');
-      await customStatement(
-        'ALTER TABLE playlist_entries_new RENAME TO playlist_entries;',
-      );
-
-      // Rebuild recently_played_history with ON DELETE CASCADE
-      await customStatement('DROP TABLE IF EXISTS recently_played_history_new;');
-      await customStatement('''
-        CREATE TABLE recently_played_history_new (
-          id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-          song_id TEXT NOT NULL REFERENCES music_songs(id) ON DELETE CASCADE,
-          played_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
+        await customStatement(
+          'DELETE FROM recently_played_history '
+          'WHERE song_id NOT IN (SELECT id FROM music_songs);',
         );
-      ''');
-      await customStatement(
-        'INSERT INTO recently_played_history_new (id, song_id, played_at) '
-        'SELECT id, song_id, played_at FROM recently_played_history;',
-      );
-      await customStatement('DROP TABLE recently_played_history;');
-      await customStatement(
-        'ALTER TABLE recently_played_history_new RENAME TO recently_played_history;',
-      );
-
-      // Rebuild playback_positions with ON DELETE CASCADE
-      await customStatement('DROP TABLE IF EXISTS playback_positions_new;');
-      await customStatement('''
-        CREATE TABLE playback_positions_new (
-          song_id TEXT NOT NULL PRIMARY KEY REFERENCES music_songs(id) ON DELETE CASCADE,
-          position_ms INTEGER NOT NULL DEFAULT 0,
-          last_updated INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
+        await customStatement(
+          'DELETE FROM playback_positions '
+          'WHERE song_id NOT IN (SELECT id FROM music_songs);',
         );
-      ''');
-      await customStatement(
-        'INSERT OR IGNORE INTO playback_positions_new (song_id, position_ms, last_updated) '
-        'SELECT song_id, position_ms, last_updated FROM playback_positions;',
-      );
-      await customStatement('DROP TABLE playback_positions;');
-      await customStatement(
-        'ALTER TABLE playback_positions_new RENAME TO playback_positions;',
-      );
+
+        // Rebuild playlist_entries with ON DELETE CASCADE
+        await customStatement('DROP TABLE IF EXISTS playlist_entries_new;');
+        await customStatement('''
+          CREATE TABLE playlist_entries_new (
+            playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+            song_id TEXT NOT NULL REFERENCES music_songs(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (playlist_id, song_id)
+          );
+        ''');
+        await customStatement(
+          'INSERT OR IGNORE INTO playlist_entries_new (playlist_id, song_id, position) '
+          'SELECT playlist_id, song_id, position FROM playlist_entries;',
+        );
+        await customStatement('DROP TABLE playlist_entries;');
+        await customStatement(
+          'ALTER TABLE playlist_entries_new RENAME TO playlist_entries;',
+        );
+
+        // Rebuild recently_played_history with ON DELETE CASCADE
+        await customStatement('DROP TABLE IF EXISTS recently_played_history_new;');
+        await customStatement('''
+          CREATE TABLE recently_played_history_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            song_id TEXT NOT NULL REFERENCES music_songs(id) ON DELETE CASCADE,
+            played_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
+          );
+        ''');
+        await customStatement(
+          'INSERT INTO recently_played_history_new (id, song_id, played_at) '
+          'SELECT id, song_id, played_at FROM recently_played_history;',
+        );
+        await customStatement('DROP TABLE recently_played_history;');
+        await customStatement(
+          'ALTER TABLE recently_played_history_new RENAME TO recently_played_history;',
+        );
+
+        // Rebuild playback_positions with ON DELETE CASCADE
+        await customStatement('DROP TABLE IF EXISTS playback_positions_new;');
+        await customStatement('''
+          CREATE TABLE playback_positions_new (
+            song_id TEXT NOT NULL PRIMARY KEY REFERENCES music_songs(id) ON DELETE CASCADE,
+            position_ms INTEGER NOT NULL DEFAULT 0,
+            last_updated INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
+          );
+        ''');
+        await customStatement(
+          'INSERT OR IGNORE INTO playback_positions_new (song_id, position_ms, last_updated) '
+          'SELECT song_id, position_ms, last_updated FROM playback_positions;',
+        );
+        await customStatement('DROP TABLE playback_positions;');
+        await customStatement(
+          'ALTER TABLE playback_positions_new RENAME TO playback_positions;',
+        );
+      });
     } finally {
       await customStatement('PRAGMA foreign_keys = ON;');
     }

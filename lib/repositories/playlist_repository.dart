@@ -103,27 +103,59 @@ class PlaylistRepository {
     });
   }
 
-  /// Remove song from playlist
+  /// Remove song from playlist and normalize remaining positions to `0..N-1`.
   Future<void> removeSongFromPlaylist(String playlistId, String songId) async {
-    await (database.delete(database.playlistEntries)
-          ..where((e) =>
-              e.playlistId.equals(playlistId) &
-              e.songId.equals(songId)))
-        .go();
+    await database.transaction(() async {
+      final deleted = await (database.delete(database.playlistEntries)
+            ..where((e) =>
+                e.playlistId.equals(playlistId) &
+                e.songId.equals(songId)))
+          .go();
+      if (deleted > 0) {
+        await _normalizePlaylistPositions(playlistId);
+      }
+    });
   }
 
-  /// Remove any matching song IDs (e.g. `ytm_<id>` / `local_ytm_<id>`) from playlist
+  /// Remove any matching song IDs (e.g. `ytm_<id>` / `local_ytm_<id>`) from
+  /// playlist and normalize remaining positions to `0..N-1`.
   Future<void> removeSongFromPlaylistByIds(
     String playlistId,
     Iterable<String> songIds,
   ) async {
     final ids = songIds.where((id) => id.isNotEmpty).toSet().toList();
     if (ids.isEmpty) return;
-    await (database.delete(database.playlistEntries)
-          ..where((e) =>
-              e.playlistId.equals(playlistId) &
-              e.songId.isIn(ids)))
-        .go();
+    await database.transaction(() async {
+      final deleted = await (database.delete(database.playlistEntries)
+            ..where((e) =>
+                e.playlistId.equals(playlistId) &
+                e.songId.isIn(ids)))
+          .go();
+      if (deleted > 0) {
+        await _normalizePlaylistPositions(playlistId);
+      }
+    });
+  }
+
+  Future<void> _normalizePlaylistPositions(String playlistId) async {
+    final entries = await (database.select(database.playlistEntries)
+          ..where((e) => e.playlistId.equals(playlistId))
+          ..orderBy([
+            (e) => OrderingTerm(expression: e.position, mode: OrderingMode.asc),
+            (e) => OrderingTerm(expression: e.songId, mode: OrderingMode.asc),
+          ]))
+        .get();
+
+    for (var i = 0; i < entries.length; i++) {
+      final entry = entries[i];
+      if (entry.position != i) {
+        await (database.update(database.playlistEntries)
+              ..where((e) =>
+                  e.playlistId.equals(playlistId) &
+                  e.songId.equals(entry.songId)))
+            .write(PlaylistEntriesCompanion(position: Value(i)));
+      }
+    }
   }
 
   /// Returns the set of local playlist IDs that contain [songId] or any [alternateSongIds].

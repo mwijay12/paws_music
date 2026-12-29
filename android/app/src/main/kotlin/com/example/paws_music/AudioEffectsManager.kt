@@ -8,12 +8,152 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import kotlin.math.roundToInt
 
+internal interface EqualizerHandle {
+    val numberOfBands: Short
+    val bandLevelRange: ShortArray?
+    var enabled: Boolean
+    fun setBandLevel(band: Short, level: Short)
+    fun getCenterFreq(band: Short): Int
+    fun release()
+}
+
+internal interface LoudnessEnhancerHandle {
+    var enabled: Boolean
+    fun setTargetGain(gainmB: Int)
+    fun release()
+}
+
+internal interface BassBoostHandle {
+    val strengthSupported: Boolean
+    var enabled: Boolean
+    fun setStrength(strength: Short)
+    fun release()
+}
+
+internal interface VirtualizerHandle {
+    val strengthSupported: Boolean
+    var enabled: Boolean
+    fun setStrength(strength: Short)
+    fun release()
+}
+
+internal interface PresetReverbHandle {
+    var preset: Short
+    var enabled: Boolean
+    fun release()
+}
+
+internal interface AudioEffectsFactory {
+    fun createEqualizer(audioSessionId: Int): EqualizerHandle
+    fun createLoudnessEnhancer(audioSessionId: Int): LoudnessEnhancerHandle
+    fun createBassBoost(audioSessionId: Int): BassBoostHandle
+    fun createVirtualizer(audioSessionId: Int): VirtualizerHandle
+    fun createPresetReverb(audioSessionId: Int): PresetReverbHandle
+}
+
+private object AndroidAudioEffectsFactory : AudioEffectsFactory {
+    override fun createEqualizer(audioSessionId: Int): EqualizerHandle {
+        val delegate = Equalizer(0, audioSessionId)
+        return object : EqualizerHandle {
+            override val numberOfBands: Short
+                get() = delegate.numberOfBands
+            override val bandLevelRange: ShortArray?
+                get() = delegate.bandLevelRange
+            override var enabled: Boolean
+                get() = delegate.enabled
+                set(value) {
+                    delegate.enabled = value
+                }
+
+            override fun setBandLevel(band: Short, level: Short) =
+                delegate.setBandLevel(band, level)
+
+            override fun getCenterFreq(band: Short): Int =
+                delegate.getCenterFreq(band)
+
+            override fun release() = delegate.release()
+        }
+    }
+
+    override fun createLoudnessEnhancer(audioSessionId: Int): LoudnessEnhancerHandle {
+        val delegate = LoudnessEnhancer(audioSessionId)
+        return object : LoudnessEnhancerHandle {
+            override var enabled: Boolean
+                get() = delegate.enabled
+                set(value) {
+                    delegate.enabled = value
+                }
+
+            override fun setTargetGain(gainmB: Int) = delegate.setTargetGain(gainmB)
+
+            override fun release() = delegate.release()
+        }
+    }
+
+    override fun createBassBoost(audioSessionId: Int): BassBoostHandle {
+        val delegate = BassBoost(0, audioSessionId)
+        return object : BassBoostHandle {
+            override val strengthSupported: Boolean
+                get() = delegate.strengthSupported
+            override var enabled: Boolean
+                get() = delegate.enabled
+                set(value) {
+                    delegate.enabled = value
+                }
+
+            override fun setStrength(strength: Short) = delegate.setStrength(strength)
+
+            override fun release() = delegate.release()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun createVirtualizer(audioSessionId: Int): VirtualizerHandle {
+        val delegate = android.media.audiofx.Virtualizer(0, audioSessionId)
+        return object : VirtualizerHandle {
+            override val strengthSupported: Boolean
+                get() = delegate.strengthSupported
+            override var enabled: Boolean
+                get() = delegate.enabled
+                set(value) {
+                    delegate.enabled = value
+                }
+
+            override fun setStrength(strength: Short) = delegate.setStrength(strength)
+
+            override fun release() = delegate.release()
+        }
+    }
+
+    override fun createPresetReverb(audioSessionId: Int): PresetReverbHandle {
+        val delegate = PresetReverb(0, audioSessionId)
+        return object : PresetReverbHandle {
+            override var preset: Short
+                get() = delegate.preset
+                set(value) {
+                    delegate.preset = value
+                }
+            override var enabled: Boolean
+                get() = delegate.enabled
+                set(value) {
+                    delegate.enabled = value
+                }
+
+            override fun release() = delegate.release()
+        }
+    }
+}
+
 /**
  * Manages hardware-backed Android AudioEffect instances (Equalizer,
  * LoudnessEnhancer, BassBoost, Virtualizer, and PresetReverb) bound safely
  * to ExoPlayer's active audioSessionId without crashing when sessionId is unset.
  */
-class AudioEffectsManager {
+class AudioEffectsManager internal constructor(
+    private val factory: AudioEffectsFactory
+) {
+    constructor() : this(AndroidAudioEffectsFactory)
+
     companion object {
         const val CHANNEL_NAME = "com.example.paws_music/audio_effects"
 
@@ -38,14 +178,11 @@ class AudioEffectsManager {
         }
     }
 
-    private var equalizer: Equalizer? = null
-    private var loudnessEnhancer: LoudnessEnhancer? = null
-    private var bassBoost: BassBoost? = null
-
-    // Retained for Android API < 34 compatibility; guarded by @Suppress("DEPRECATION").
-    @Suppress("DEPRECATION")
-    private var virtualizer: android.media.audiofx.Virtualizer? = null
-    private var presetReverb: PresetReverb? = null
+    private var equalizer: EqualizerHandle? = null
+    private var loudnessEnhancer: LoudnessEnhancerHandle? = null
+    private var bassBoost: BassBoostHandle? = null
+    private var virtualizer: VirtualizerHandle? = null
+    private var presetReverb: PresetReverbHandle? = null
 
     private var equalizerSupported = false
     private var loudnessSupported = false
@@ -104,7 +241,7 @@ class AudioEffectsManager {
             }
     }
 
-    private fun attachSession(audioSessionId: Int): Map<String, Any> {
+    internal fun attachSession(audioSessionId: Int): Map<String, Any> {
         if (audioSessionId <= 0) {
             release()
             return buildCapabilitiesMap()
@@ -124,7 +261,7 @@ class AudioEffectsManager {
         currentSessionId = audioSessionId
 
         try {
-            val eq = Equalizer(0, audioSessionId)
+            val eq = factory.createEqualizer(audioSessionId)
             equalizer = eq
             equalizerSupported = eq.numberOfBands > 0
         } catch (_: Throwable) {
@@ -133,7 +270,7 @@ class AudioEffectsManager {
         }
 
         try {
-            val le = LoudnessEnhancer(audioSessionId)
+            val le = factory.createLoudnessEnhancer(audioSessionId)
             loudnessEnhancer = le
             loudnessSupported = true
         } catch (_: Throwable) {
@@ -142,7 +279,7 @@ class AudioEffectsManager {
         }
 
         try {
-            val bb = BassBoost(0, audioSessionId)
+            val bb = factory.createBassBoost(audioSessionId)
             bassBoost = bb
             bassBoostSupported = bb.strengthSupported
         } catch (_: Throwable) {
@@ -153,7 +290,7 @@ class AudioEffectsManager {
         attachVirtualizer(audioSessionId)
 
         try {
-            val rev = PresetReverb(0, audioSessionId)
+            val rev = factory.createPresetReverb(audioSessionId)
             presetReverb = rev
             reverbSupported = true
         } catch (_: Throwable) {
@@ -165,7 +302,7 @@ class AudioEffectsManager {
         return buildCapabilitiesMap()
     }
 
-    private fun setEffects(
+    internal fun setEffects(
         enabled: Boolean,
         bassBoostLevel: Double,
         virtualizerLevel: Double,
@@ -180,7 +317,7 @@ class AudioEffectsManager {
         return buildCapabilitiesMap()
     }
 
-    private fun setEqualizer(
+    internal fun setEqualizer(
         enabled: Boolean,
         bands: List<Double>
     ): Map<String, Any> {
@@ -190,7 +327,7 @@ class AudioEffectsManager {
         return buildCapabilitiesMap()
     }
 
-    private fun setLoudnessGain(
+    internal fun setLoudnessGain(
         enabled: Boolean,
         targetGainDb: Double
     ): Map<String, Any> {
@@ -200,10 +337,9 @@ class AudioEffectsManager {
         return buildCapabilitiesMap()
     }
 
-    @Suppress("DEPRECATION")
     private fun attachVirtualizer(audioSessionId: Int) {
         try {
-            val virt = android.media.audiofx.Virtualizer(0, audioSessionId)
+            val virt = factory.createVirtualizer(audioSessionId)
             virtualizer = virt
             virtualizerSupported = virt.strengthSupported
         } catch (_: Throwable) {
@@ -212,7 +348,6 @@ class AudioEffectsManager {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun applyVirtualizerParameters() {
         val virt = virtualizer ?: return
         try {
@@ -339,7 +474,6 @@ class AudioEffectsManager {
         currentSessionId = -1
     }
 
-    @Suppress("DEPRECATION")
     private fun releaseVirtualizer() {
         try {
             virtualizer?.release()
@@ -348,7 +482,7 @@ class AudioEffectsManager {
         virtualizer = null
     }
 
-    private fun buildCapabilitiesMap(): Map<String, Any> {
+    internal fun buildCapabilitiesMap(): Map<String, Any> {
         val map = mutableMapOf<String, Any>(
             "equalizerSupported" to equalizerSupported,
             "loudnessSupported" to loudnessSupported,
