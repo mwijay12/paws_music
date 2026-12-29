@@ -12,7 +12,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [2.0.4+4025] — 2026-12-29
 
-**Git Tag:** [`v2.0.4`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.4) | **Release APK:** `84,093,843` bytes (`versionCode=4025`, `sha256: d566cf157b498a6f9cb49249fde4e63149ccb536026749ee06e94caff9bdf46e`)
+**Git Tag:** [`v2.0.4`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.4) (`37c75a2`, `Android Release` [`#52456856514`](https://github.com/quocdv-cat/paws_music/actions/runs/52456856514)) | **CI:** `Android CI` [`#52456849621`](https://github.com/quocdv-cat/paws_music/actions/runs/52456849621), `Production Docs Policy` [`#52456849680`](https://github.com/quocdv-cat/paws_music/actions/runs/52456849680) | **CI Release APK:** `84,093,743` bytes (`versionCode=4025`, `sha256: a950a490303b863c6273a77dbbb9ad7bb044225bb0aa18346ab1dff0a5333090`)
 
 ### Fixed
 - **Unified `versionCode = 4025` Across Universal & Split-ABI APKs (`INSTALL_FAILED_VERSION_DOWNGRADE` Hotfix):**

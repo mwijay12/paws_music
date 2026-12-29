@@ -91,6 +91,9 @@ jobs:
               exit 1
             fi
             echo "Detected emulator serial: $EMU_SERIAL"
+            adb -s "$EMU_SERIAL" shell svc power stayon true || true
+            adb -s "$EMU_SERIAL" shell input keyevent KEYCODE_WAKEUP || true
+            adb -s "$EMU_SERIAL" shell wm dismiss-keyguard || true
             set +e
             flutter test integration_test/app_smoke_test.dart -d "$EMU_SERIAL" --no-pub -r expanded 2>&1 | tee build/integration-test-results/integration_test.log
             TEST_EXIT=${PIPESTATUS[0]}
