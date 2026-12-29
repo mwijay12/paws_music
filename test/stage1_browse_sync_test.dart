@@ -167,6 +167,8 @@ class _FakeSearchBackend extends YouTubeBackend {
     String query, {
     int limit = 20,
     bool forceRefresh = false,
+    String? hl,
+    String? gl,
   }) async {
     searchedQueries.add(query);
     return [_sampleSong('search_${searchedQueries.length}', title: 'Hit: $query')];

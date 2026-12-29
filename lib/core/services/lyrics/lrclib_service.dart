@@ -61,6 +61,90 @@ class LrcLibService {
     return null;
   }
 
+  static const List<String> _versionKeywords = <String>[
+    'remix',
+    'live',
+    'acoustic',
+    'slowed',
+    'sped up',
+    'karaoke',
+    'instrumental',
+    'cover',
+  ];
+
+  static String _normalizeForMatch(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^\p{L}\p{N}\s]', unicode: true), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  static int _scoreSearchItem(
+    Map<String, dynamic> item, {
+    required String targetTitle,
+    required String targetArtist,
+    int? durationSeconds,
+  }) {
+    final synced = (item['syncedLyrics'] as String?)?.trim() ?? '';
+    final plain = (item['plainLyrics'] as String?)?.trim() ?? '';
+    if (synced.isEmpty && plain.isEmpty) return -1 << 20;
+
+    var score = synced.isNotEmpty ? 100 : 10;
+
+    final rawItemDuration = item['duration'];
+    final itemDuration = rawItemDuration is num ? rawItemDuration.round() : 0;
+    if (durationSeconds != null && durationSeconds > 0 && itemDuration > 0) {
+      final diff = (itemDuration - durationSeconds).abs();
+      if (diff <= 2) {
+        score += 100;
+      } else if (diff <= 5) {
+        score += 65;
+      } else if (diff <= 10) {
+        score += 25;
+      } else if (diff <= 15) {
+        score -= 20;
+      } else {
+        score -= 150;
+      }
+    }
+
+    final normTargetTitle = _normalizeForMatch(targetTitle);
+    final normTargetArtist = _normalizeForMatch(targetArtist);
+    final itemTitle = _normalizeForMatch(
+      (item['trackName'] as String?) ?? (item['name'] as String?) ?? '',
+    );
+    final itemArtist = _normalizeForMatch(
+      (item['artistName'] as String?) ?? '',
+    );
+
+    if (normTargetTitle.isNotEmpty && itemTitle == normTargetTitle) {
+      score += 30;
+    } else if (normTargetTitle.isNotEmpty &&
+        itemTitle.contains(normTargetTitle)) {
+      score += 12;
+    }
+
+    if (normTargetArtist.isNotEmpty &&
+        itemArtist.isNotEmpty &&
+        (itemArtist == normTargetArtist ||
+            itemArtist.contains(normTargetArtist) ||
+            normTargetArtist.contains(itemArtist))) {
+      score += 20;
+    }
+
+    for (final keyword in _versionKeywords) {
+      final inItem = itemTitle.contains(keyword);
+      final inTarget = normTargetTitle.contains(keyword);
+      if (inItem && !inTarget) {
+        score -= 80;
+        break;
+      }
+    }
+
+    return score;
+  }
+
   Future<String?> _lookupCandidate({
     required String title,
     required String artist,
@@ -69,6 +153,7 @@ class LrcLibService {
   }) async {
     final hasArtist =
         artist.isNotEmpty && artist.toLowerCase() != 'unknown artist';
+    String? exactFallback;
 
     // 1. Exact lookup via /api/get
     if (hasArtist) {
@@ -88,44 +173,72 @@ class LrcLibService {
         final uri = Uri.https('lrclib.net', '/api/get', queryParams);
         final response = await _client
             .get(uri, headers: _headers)
-            .timeout(const Duration(seconds: 8));
+            .timeout(const Duration(seconds: 6));
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body) as Map<String, dynamic>;
           final extracted = _extractLyricsFromItem(data);
-          if (extracted != null) return extracted;
+          if (extracted != null) {
+            final rawDur = data['duration'];
+            final itemDur = rawDur is num ? rawDur.round() : 0;
+            final durationMismatch = durationSeconds != null &&
+                durationSeconds > 0 &&
+                itemDur > 0 &&
+                (itemDur - durationSeconds).abs() > 15;
+            if (!durationMismatch) {
+              return extracted;
+            }
+            exactFallback = extracted;
+          }
         }
       } catch (_) {}
     }
 
-    // 2. Fallback search via /api/search
+    // 2. Scored fallback search via /api/search
     try {
       final q = hasArtist ? '$title $artist' : title;
       final uri = Uri.https('lrclib.net', '/api/search', {'q': q});
       final response = await _client
           .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 6));
 
       if (response.statusCode == 200) {
         final list = jsonDecode(response.body) as List<dynamic>;
-        String? plainFallback;
-        for (final item in list) {
-          if (item is! Map<String, dynamic>) continue;
-          final synced = item['syncedLyrics'] as String?;
-          if (synced != null && synced.trim().isNotEmpty) {
-            return synced.trim();
-          }
-          final plain = item['plainLyrics'] as String?;
-          if (plainFallback == null &&
-              plain != null &&
-              plain.trim().isNotEmpty) {
-            plainFallback = plain.trim();
+        String? bestSynced;
+        var bestSyncedScore = -1 << 20;
+        String? bestPlain;
+        var bestPlainScore = -1 << 20;
+
+        for (final rawItem in list) {
+          if (rawItem is! Map<String, dynamic>) continue;
+          final score = _scoreSearchItem(
+            rawItem,
+            targetTitle: title,
+            targetArtist: hasArtist ? artist : '',
+            durationSeconds: durationSeconds,
+          );
+          final synced = (rawItem['syncedLyrics'] as String?)?.trim() ?? '';
+          final plain = (rawItem['plainLyrics'] as String?)?.trim() ?? '';
+          if (synced.isNotEmpty) {
+            if (score > bestSyncedScore) {
+              bestSyncedScore = score;
+              bestSynced = synced;
+            }
+          } else if (plain.isNotEmpty) {
+            if (score > bestPlainScore) {
+              bestPlainScore = score;
+              bestPlain = plain;
+            }
           }
         }
-        return plainFallback;
+
+        if (bestSynced != null && bestSyncedScore > 0) {
+          return bestSynced;
+        }
+        return bestPlain ?? exactFallback ?? bestSynced;
       }
     } catch (_) {}
 
-    return null;
+    return exactFallback;
   }
 
   ({String artist, String title})? _splitArtistDashTitle(String rawTitle) {

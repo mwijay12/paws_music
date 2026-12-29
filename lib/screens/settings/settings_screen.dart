@@ -258,9 +258,20 @@ class SettingsScreen extends ConsumerWidget {
         final ytmAccount = ref.watch(ytmAccountProvider).asData?.value;
         final theme = Theme.of(ctx);
         if (ytmAccount != null && ytmAccount.isValid) {
+          final channelsAsync = ref.watch(ytmAccountChannelsProvider);
           final channels =
-              ref.watch(ytmAccountChannelsProvider).asData?.value ??
-                  const <YtmAccountChannel>[];
+              channelsAsync.asData?.value ?? const <YtmAccountChannel>[];
+          final isVi = strings.language == AppLanguage.vi;
+          final channelSubtitle = channelsAsync.isLoading
+              ? (isVi ? 'Đang quét các kênh...' : 'Scanning channels...')
+              : channels.length > 1
+                  ? strings.channelsAvailableCount
+                      .replaceFirst('{count}', '${channels.length}')
+                  : (ytmAccount.accountHandle ??
+                      ytmAccount.accountName ??
+                      (isVi
+                          ? 'Chạm để quét lại kênh'
+                          : 'Tap to rescan channels'));
           final syncHistory =
               ref.watch(ytmSyncHistoryProvider).asData?.value ?? true;
           final serverQueueHandoff =
@@ -285,21 +296,23 @@ class SettingsScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 12),
-            if (channels.length > 1)
-              ListTile(
-                leading: const Icon(Icons.switch_account_rounded),
-                title: Text(strings.switchChannel),
-                subtitle: Text(
-                  ytmAccount.accountHandle ??
-                      ytmAccount.accountName ??
-                      strings.channelsAvailableCount
-                          .replaceFirst('{count}', '${channels.length}'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => _showChannelPickerSheet(ctx, ref, channels),
+            ListTile(
+              leading: const Icon(Icons.switch_account_rounded),
+              title: Text(strings.switchChannel),
+              subtitle: Text(
+                channelSubtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
+              trailing: channelsAsync.isLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.chevron_right_rounded),
+              onTap: () => _showChannelPickerSheet(ctx, ref, channels),
+            ),
             ListTile(
               leading: const Icon(Icons.library_music_outlined),
               title: Text(strings.tabYtmLibrary),
@@ -458,126 +471,209 @@ class SettingsScreen extends ConsumerWidget {
   Future<void> _showChannelPickerSheet(
     BuildContext ctx,
     WidgetRef ref,
-    List<YtmAccountChannel> channels,
+    List<YtmAccountChannel> initialChannels,
   ) async {
     final strings = ref.read(appStringsProvider);
+    final isVi = strings.language == AppLanguage.vi;
     int? switchingIndex;
     await showModalBottomSheet<void>(
       context: ctx,
+      useRootNavigator: true,
       isScrollControlled: true,
       builder: (sheetCtx) {
         final theme = Theme.of(sheetCtx);
         final maxHeight = MediaQuery.sizeOf(sheetCtx).height * 0.7;
         return StatefulBuilder(
           builder: (sheetCtx, setSheetState) {
-            return SafeArea(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: maxHeight),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                      child: Text(
-                        strings.switchChannel,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
+            return Consumer(
+              builder: (sheetCtx, sheetRef, _) {
+                final channelsAsync = sheetRef.watch(ytmAccountChannelsProvider);
+                final channels = channelsAsync.asData?.value ?? initialChannels;
+                return SafeArea(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxHeight),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  strings.switchChannel,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: isVi ? 'Quét lại kênh' : 'Rescan channels',
+                                icon: channelsAsync.isLoading
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.refresh_rounded),
+                                onPressed: channelsAsync.isLoading
+                                    ? null
+                                    : () => sheetRef
+                                        .invalidate(ytmAccountChannelsProvider),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    Flexible(
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: channels.length,
-                        itemBuilder: (_, index) {
-                          final channel = channels[index];
-                          final isSwitching = switchingIndex == index;
-                          return ListTile(
-                            enabled: switchingIndex == null,
-                            leading: _AccountCircleAvatar(
-                              avatarUrl: channel.avatarUrl,
-                              initials: _initialsFromName(channel.name),
-                              size: 40,
+                        const Divider(height: 1),
+                        if (channelsAsync.isLoading && channels.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const CircularProgressIndicator(),
+                                const SizedBox(height: 12),
+                                Text(
+                                  isVi
+                                      ? 'Đang quét các kênh...'
+                                      : 'Scanning channels...',
+                                ),
+                              ],
                             ),
-                            title: Text(
-                              channel.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w600),
+                          )
+                        else if (channels.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  isVi
+                                      ? 'Không tìm thấy kênh nào khác.'
+                                      : 'No additional channels found.',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                OutlinedButton.icon(
+                                  onPressed: () => sheetRef
+                                      .invalidate(ytmAccountChannelsProvider),
+                                  icon: const Icon(Icons.refresh_rounded),
+                                  label: Text(
+                                    isVi ? 'Quét lại' : 'Rescan',
+                                  ),
+                                ),
+                              ],
                             ),
-                            subtitle: (channel.handle ?? '').isNotEmpty
-                                ? Text(
-                                    channel.handle!,
+                          )
+                        else
+                          Flexible(
+                            child: ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: channels.length,
+                              itemBuilder: (_, index) {
+                                final channel = channels[index];
+                                final isSwitching = switchingIndex == index;
+                                return ListTile(
+                                  enabled: switchingIndex == null,
+                                  leading: _AccountCircleAvatar(
+                                    avatarUrl: channel.avatarUrl,
+                                    initials: _initialsFromName(channel.name),
+                                    size: 40,
+                                  ),
+                                  title: Text(
+                                    channel.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                  )
-                                : null,
-                            trailing: isSwitching
-                                ? const SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
                                     ),
-                                  )
-                                : channel.isSelected
-                                    ? Icon(
-                                        Icons.check_circle_rounded,
-                                        color: theme.colorScheme.primary,
-                                      )
-                                    : null,
-                            onTap: () async {
-                              if (channel.isSelected) {
-                                Navigator.of(sheetCtx).pop();
-                                return;
-                              }
-                              setSheetState(() => switchingIndex = index);
-                              try {
-                                await ref
-                                    .read(ytmAccountProvider.notifier)
-                                    .switchChannel(channel);
-                                if (sheetCtx.mounted) {
-                                  Navigator.of(sheetCtx).pop();
-                                }
-                                if (ctx.mounted) {
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        strings.switchedToChannel
-                                            .replaceFirst('{name}', channel.name),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              } catch (e) {
-                                if (sheetCtx.mounted) {
-                                  setSheetState(() => switchingIndex = null);
-                                }
-                                if (ctx.mounted) {
-                                  final friendly = UserFriendlyError.format(
-                                    e,
-                                    language: strings.language,
-                                  );
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        strings.failedSwitchChannel
-                                            .replaceFirst('{error}', friendly),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            },
-                          );
-                        },
-                      ),
+                                  ),
+                                  subtitle: (channel.handle ?? '').isNotEmpty
+                                      ? Text(
+                                          channel.handle!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        )
+                                      : null,
+                                  trailing: isSwitching
+                                      ? const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : channel.isSelected
+                                          ? Icon(
+                                              Icons.check_circle_rounded,
+                                              color: theme.colorScheme.primary,
+                                            )
+                                          : null,
+                                  onTap: () async {
+                                    if (channel.isSelected) {
+                                      Navigator.of(sheetCtx).pop();
+                                      return;
+                                    }
+                                    setSheetState(() => switchingIndex = index);
+                                    try {
+                                      await sheetRef
+                                          .read(ytmAccountProvider.notifier)
+                                          .switchChannel(channel);
+                                      if (sheetCtx.mounted) {
+                                        Navigator.of(sheetCtx).pop();
+                                      }
+                                      if (ctx.mounted) {
+                                        ScaffoldMessenger.of(ctx).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              strings.switchedToChannel
+                                                  .replaceFirst(
+                                                '{name}',
+                                                channel.name,
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    } catch (e) {
+                                      if (sheetCtx.mounted) {
+                                        setSheetState(
+                                          () => switchingIndex = null,
+                                        );
+                                      }
+                                      if (ctx.mounted) {
+                                        final friendly =
+                                            UserFriendlyError.format(
+                                          e,
+                                          language: strings.language,
+                                        );
+                                        ScaffoldMessenger.of(ctx).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              strings.failedSwitchChannel
+                                                  .replaceFirst(
+                                                '{error}',
+                                                friendly,
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    }
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             );
           },
         );

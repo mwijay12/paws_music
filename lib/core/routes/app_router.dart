@@ -10,6 +10,7 @@ import '../../core/services/audio/audio_player_service.dart';
 import '../../core/services/update/update_models.dart';
 import '../../core/services/youtube/youtube_innertube_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/user_friendly_error.dart';
 import '../../providers/online_music_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/update_provider.dart';
@@ -453,11 +454,15 @@ class _AppShellState extends ConsumerState<AppShell>
 
       final messenger = ScaffoldMessenger.maybeOf(context);
       if (messenger == null) return;
+      final friendlyErr = UserFriendlyError.format(
+        nextErr,
+        language: strings.language,
+      );
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text(nextErr),
+          content: Text(friendlyErr),
         ),
       );
     });

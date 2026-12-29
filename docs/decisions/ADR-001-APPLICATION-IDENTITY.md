@@ -1,7 +1,7 @@
 # ADR-001: Application Identity Strategy (`applicationId`)
 
 - **Status:** **ACCEPTED** *(Maintainer Approved on 2026-12-06)*
-- **Current Release:** `1.8.6+18` (`main`)
+- **Current Release:** `2.0.2+23` (`main` @ `099cf2d`)
 - **Current Application ID:** `com.example.paws_music` (`android/app/build.gradle.kts:104`)
 
 ---
@@ -33,7 +33,7 @@ Change `applicationId` (while optionally keeping or aligning `namespace`, `FileP
 | **Signing Certificate Continuity** | Unchanged RSA-2048 cert (`1d8fce67ab08caaaa87795fafa38771acdcbcc7ca4c6d4428ecd35a385682274`). | Same keystore can sign the new ID, OR Play App Signing can manage keys, but OS upgrade continuity across old installs still fails due to package ID change. |
 | **OTA Manifest Validation** | `update/manifest.json` continues serving `v1.8.2` / `v1.8.3` / `v1.8.4+` on the same repository path without splitting update channels. | Requires either breaking OTA for existing `com.example.paws_music` clients or maintaining two manifests / release binaries during transition. |
 | **`FileProvider` Authority** | `${applicationId}.app_updater.fileprovider` (`com.example.paws_music.app_updater.fileprovider`) stays uniform across `AndroidManifest.xml` and `MainActivity.kt` (`packageName + ".app_updater.fileprovider"`). | Dynamic `${applicationId}` / `packageName` expression handles transition cleanly once rebuilt, though `update/manifest.json` would target only the new ID. |
-| **MethodChannels & Native Kotlin Package** | Zero churn across `MainActivity`, `YouTubeLoginActivity`, `SecureSessionStore`, `AudioEffectsManager`, `MediaArtworkHelper`, and 6 MethodChannels (`app_updater`, `ytm_auth`, `secure_storage`, `media_scanner`, `audio_effects`, `media_artwork`). | Requires refactoring Kotlin namespace (`namespace` vs `applicationId` decoupling or renaming MethodChannels across Kotlin + Dart + tests). |
+| **MethodChannels & Native Kotlin Package** | Zero churn across `MainActivity`, `YouTubeLoginActivity`, `YouTubeChallengeSolver`, `SecureSessionStore`, `AudioEffectsManager`, `MediaArtworkHelper`, and 8 MethodChannels (`app_updater`, `ytm_auth`, `secure_storage`, `media_scanner`, `audio_effects`, `media_artwork`, `device_info`, `ytm_solver`, under `com.example.paws_music/*`). | Requires refactoring Kotlin namespace (`namespace` vs `applicationId` decoupling or renaming MethodChannels across Kotlin + Dart + tests). |
 | **GitHub Release Workflow (`android-release.yml`)** | Continues building and publishing `app-release.apk` / `app-release.aab` directly with zero pipeline split. | Same workflow works, unless maintaining dual transitional builds. |
 | **Google Play Store Compatibility** | **Blocked.** Google Play prohibits `com.example.*` package names AND restricts `REQUEST_INSTALL_PACKAGES` (`AndroidManifest.xml:10`) for self-updating apps. | Required prerequisite for any future Google Play submission (alongside removing `REQUEST_INSTALL_PACKAGES` in a Play flavor). |
 | **Clean Uninstall / Reinstall Impact** | **Zero impact.** No reinstall needed for `v1.8.2` / `v1.8.3` users. | **Mandatory 1-time manual uninstall/reinstall** and JSON Backup/Restore export/import for every existing user. |

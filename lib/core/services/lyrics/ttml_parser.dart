@@ -214,6 +214,11 @@ class TtmlParser {
     return attrs;
   }
 
+  /// Public wrapper around [_decodeEntities] so non-TTML lyrics providers
+  /// (JSON, Enhanced LRC, SimpMusic, cached `.lrc`) can safely decode entities
+  /// such as `&#x27;`, `&apos;`, `&quot;`, and `&amp;`.
+  static String decodeHtmlEntities(String input) => _decodeEntities(input);
+
   static String _decodeEntities(String input) {
     if (!input.contains('&')) return input;
     var decoded = input

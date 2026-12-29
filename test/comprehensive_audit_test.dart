@@ -2149,6 +2149,37 @@ class _SpyAudioEffectsDelegate implements NativeAudioEffectsDelegate {
   }
 
   @override
+  Future<AudioEffectsCapabilities> setEqualizer({
+    required bool enabled,
+    required List<double> bands,
+  }) async {
+    return const AudioEffectsCapabilities(
+      equalizerSupported: true,
+      bassBoostSupported: true,
+      virtualizerSupported: true,
+      reverbSupported: true,
+      isHardwareSupported: true,
+      hasProbedHardware: true,
+    );
+  }
+
+  @override
+  Future<AudioEffectsCapabilities> setLoudnessGain({
+    required bool enabled,
+    required double targetGainDb,
+  }) async {
+    return const AudioEffectsCapabilities(
+      equalizerSupported: true,
+      loudnessSupported: true,
+      bassBoostSupported: true,
+      virtualizerSupported: true,
+      reverbSupported: true,
+      isHardwareSupported: true,
+      hasProbedHardware: true,
+    );
+  }
+
+  @override
   Future<void> release() async {}
 }
 

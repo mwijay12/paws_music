@@ -415,7 +415,9 @@ class YouTubeAuthService {
     return lower == 'youtube.com' ||
         lower == '.youtube.com' ||
         lower == 'music.youtube.com' ||
-        lower == '.music.youtube.com';
+        lower == '.music.youtube.com' ||
+        lower == 'accounts.youtube.com' ||
+        lower == '.accounts.youtube.com';
   }
 
   static DateTime? _parseCookieExpires(String raw) {
@@ -548,6 +550,7 @@ class YouTubeAuthService {
     YouTubeAccountSession session, {
     int? timestampSeconds,
     String origin = ytmOrigin,
+    bool omitPageId = false,
   }) {
     final normalizedOrigin = origin.endsWith('/')
         ? origin.substring(0, origin.length - 1)
@@ -575,9 +578,11 @@ class YouTubeAuthService {
       headers['X-Goog-Visitor-Id'] = session.visitorData.trim();
     }
 
-    final pageId = resolvePageId(session);
-    if (pageId != null) {
-      headers['X-Goog-PageId'] = pageId;
+    if (!omitPageId) {
+      final pageId = resolvePageId(session);
+      if (pageId != null) {
+        headers['X-Goog-PageId'] = pageId;
+      }
     }
 
     return headers;

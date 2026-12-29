@@ -108,14 +108,31 @@ class YtmAccountNotifier extends AsyncNotifier<YouTubeAccountSession?> {
     if (session != null &&
         session.isValid &&
         !Platform.environment.containsKey('FLUTTER_TEST')) {
-      unawaited(_revalidateSession(backend, session));
-      unawaited(rotateCookiesIfDue(sessionOverride: session));
+      unawaited(_startupRefreshAndRevalidate(backend, session));
     }
     return session;
   }
 
+  /// Serializes startup cookie rotation BEFORE session revalidation so stale
+  /// `__Secure-1PSIDTS` tokens are refreshed before hitting `account_menu`.
+  Future<void> _startupRefreshAndRevalidate(
+    YouTubeBackend backend,
+    YouTubeAccountSession session,
+  ) async {
+    var latest = session;
+    await rotateCookiesIfDue(sessionOverride: session);
+    if (!ref.mounted) return;
+    latest = state.asData?.value ?? await backend.currentSession() ?? session;
+    if (!latest.isValid || !ref.mounted) return;
+    await _revalidateSession(backend, latest);
+  }
+
   /// Best-effort background cookie rotation throttled to [minInterval]
   /// (defaults to 10 minutes for app-resume triggers).
+  ///
+  /// Never signs out on transient errors or background `RotateCookies` 401;
+  /// only real `music.youtube.com` InnerTube calls (after silent recovery
+  /// fails) may mark a session expired.
   ///
   /// Automatically skipped in `FLUTTER_TEST` unless [allowInTest] is true.
   Future<void> rotateCookiesIfDue({
@@ -138,21 +155,19 @@ class YtmAccountNotifier extends AsyncNotifier<YouTubeAccountSession?> {
     _lastCookieRotationAt = effectiveNow;
 
     try {
-      final rotated = await ref
-          .read(youtubeBackendProvider)
-          .rotateCookies(session: current);
+      final rotated = await ref.read(youtubeBackendProvider).rotateCookies(
+            session: current,
+            allowLogoutOn401: false,
+          );
       if (rotated != null &&
           ref.mounted &&
           state.asData?.value != null &&
           rotated.cookie != current.cookie) {
         state = AsyncData(rotated);
       }
-    } on YouTubeInnerTubeException catch (e) {
-      if (e.isAuthExpired && ref.mounted && state.asData?.value != null) {
-        await markSessionExpired(clearBackendSession: false);
-      }
     } catch (_) {
-      // Transient offline / timeout does not revoke stored credentials.
+      // Transient offline / timeout / RotateCookies 401 does not revoke
+      // stored credentials.
     }
   }
 
@@ -168,7 +183,33 @@ class YtmAccountNotifier extends AsyncNotifier<YouTubeAccountSession?> {
     YouTubeAccountSession session,
   ) async {
     try {
-      await backend.getAccountInfo(session);
+      final profile = await backend.getAccountInfo(session);
+      if (profile != null && ref.mounted) {
+        final current = state.asData?.value ?? session;
+        if (!current.isValid) return;
+        final nextName = profile.name.trim().isNotEmpty
+            ? profile.name.trim()
+            : current.accountName;
+        final nextHandle = (profile.handle?.trim().isNotEmpty ?? false)
+            ? profile.handle!.trim()
+            : current.accountHandle;
+        final nextAvatar = (profile.avatarUrl?.trim().isNotEmpty ?? false)
+            ? profile.avatarUrl!.trim()
+            : current.avatarUrl;
+        if (nextName != current.accountName ||
+            nextHandle != current.accountHandle ||
+            nextAvatar != current.avatarUrl) {
+          final updated = current.copyWith(
+            accountName: nextName,
+            accountHandle: nextHandle,
+            avatarUrl: nextAvatar,
+          );
+          await backend.saveSession(updated);
+          if (ref.mounted && state.asData?.value != null) {
+            state = AsyncData(updated);
+          }
+        }
+      }
     } on YouTubeInnerTubeException catch (e) {
       if (e.isAuthExpired && ref.mounted) {
         await markSessionExpired();
@@ -1557,6 +1598,37 @@ final ytmRelatedTracksProvider =
     FutureProvider.family<List<Song>, String>((ref, videoId) async {
   if (videoId.trim().isEmpty) return const [];
   return ref.watch(youtubeBackendProvider).getRelatedTracks(videoId);
+});
+
+enum YtmSearchFilter { all, songs, artists, albums }
+
+/// Primary unified YouTube Music search provider returning Top Result, Songs,
+/// Artists, Albums, and Playlists.
+final ytmUnifiedSearchProvider = FutureProvider.family<YtmSearchResult,
+    ({String query, YtmSearchFilter filter})>((ref, args) async {
+  final trimmed = args.query.trim();
+  if (trimmed.isEmpty) return const YtmSearchResult();
+  if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    return const YtmSearchResult();
+  }
+  final session = ref.watch(ytmAccountProvider).asData?.value;
+  final lang = ref.watch(appStringsProvider.select((s) => s.language));
+  final hl = lang == AppLanguage.vi ? 'vi' : 'en';
+  final gl =
+      lang == AppLanguage.vi ? 'VN' : YouTubeMusicService.resolveLocale().gl;
+  final filterKey = switch (args.filter) {
+    YtmSearchFilter.all => 'all',
+    YtmSearchFilter.songs => 'songs',
+    YtmSearchFilter.artists => 'artists',
+    YtmSearchFilter.albums => 'albums',
+  };
+  return ref.watch(youtubeBackendProvider).searchYouTubeMusic(
+        trimmed,
+        session: session,
+        filter: filterKey,
+        hl: hl,
+        gl: gl,
+      );
 });
 
 /// Dedicated YouTube Music search results provider isolated from New/Radio

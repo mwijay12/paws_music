@@ -25,7 +25,7 @@ class LyricsAggregatorService {
   final bool _ownsLrcLib;
   final LrcLibService _lrcLibService;
 
-  static const Duration _providerTimeout = Duration(seconds: 5);
+  static const Duration _providerTimeout = Duration(seconds: 4);
   static const List<String> _lyricsPlusHosts = <String>[
     'https://lyricsplus.prjktla.my.id',
     'https://lyricsplus.binimum.org',
@@ -66,7 +66,9 @@ class LyricsAggregatorService {
     return 1;
   }
 
-  /// Fetches the highest-quality lyrics available across providers.
+  /// Fetches the highest-quality lyrics available across providers in parallel,
+  /// selecting by `(qualityScore, priority)` where word-synced (3) > line-synced
+  /// (2) > plain (1), ignoring instrumental placeholders (0).
   Future<String?> fetchLyrics({
     required String title,
     required String artist,
@@ -79,58 +81,56 @@ class LyricsAggregatorService {
     final cleanAlbum = _cleanAlbumName(album);
     if (cleanTitle.isEmpty) return null;
 
-    String? bestLyrics;
-    var bestScore = 0;
+    final trimmedVideoId = videoId?.trim() ?? '';
 
-    void consider(String? candidate) {
-      final score = scoreLrcQuality(candidate);
-      if (score > bestScore) {
-        bestScore = score;
-        bestLyrics = candidate!.trim();
-      }
-    }
-
-    // 1. LyricsPlus (syllable JSON or TTML)
-    final lyricsPlus = await _fetchFromLyricsPlus(
-      title: cleanTitle,
-      artist: cleanArtist,
-      album: cleanAlbum,
-      durationSeconds: durationSeconds,
-    );
-    consider(lyricsPlus);
-    if (bestScore >= 3) return bestLyrics;
-
-    // 2. BetterLyrics (TTML)
-    if (cleanArtist.isNotEmpty) {
-      final betterLyrics = await _fetchFromBetterLyrics(
+    final futures = <Future<({int priority, String? text})>>[
+      _fetchFromLyricsPlus(
         title: cleanTitle,
         artist: cleanArtist,
         album: cleanAlbum,
         durationSeconds: durationSeconds,
-      );
-      consider(betterLyrics);
-      if (bestScore >= 3) return bestLyrics;
-    }
-
-    // 3. SimpMusic Lyrics (by YouTube videoId)
-    final trimmedVideoId = videoId?.trim() ?? '';
-    if (trimmedVideoId.isNotEmpty) {
-      final simpMusic = await _fetchFromSimpMusic(trimmedVideoId);
-      consider(simpMusic);
-      if (bestScore >= 3) return bestLyrics;
-    }
-
-    // 4. LRCLib fallback when no synced lyrics have been found yet
-    if (bestScore < 2) {
-      try {
-        final lrcLib = await _lrcLibService.fetchLyrics(
-          title: title,
-          artist: artist,
-          album: album,
+      ).then((text) => (priority: 4, text: text)).catchError(
+            (_) => (priority: 4, text: null),
+          ),
+      if (cleanArtist.isNotEmpty)
+        _fetchFromBetterLyrics(
+          title: cleanTitle,
+          artist: cleanArtist,
+          album: cleanAlbum,
           durationSeconds: durationSeconds,
-        );
-        consider(lrcLib);
-      } catch (_) {}
+        ).then((text) => (priority: 3, text: text)).catchError(
+              (_) => (priority: 3, text: null),
+            ),
+      if (trimmedVideoId.isNotEmpty)
+        _fetchFromSimpMusic(trimmedVideoId)
+            .then((text) => (priority: 2, text: text))
+            .catchError((_) => (priority: 2, text: null)),
+      _lrcLibService
+          .fetchLyrics(
+            title: title,
+            artist: artist,
+            album: album,
+            durationSeconds: durationSeconds,
+          )
+          .then((text) => (priority: 1, text: text))
+          .catchError((_) => (priority: 1, text: null)),
+    ];
+
+    final results = await Future.wait(futures);
+    String? bestLyrics;
+    var bestScore = 0;
+    var bestPriority = -1;
+
+    for (final entry in results) {
+      final candidate = entry.text;
+      final score = scoreLrcQuality(candidate);
+      if (score <= 0) continue;
+      if (score > bestScore ||
+          (score == bestScore && entry.priority > bestPriority)) {
+        bestScore = score;
+        bestPriority = entry.priority;
+        bestLyrics = candidate!.trim();
+      }
     }
 
     return bestLyrics;
@@ -156,38 +156,51 @@ class LyricsAggregatorService {
         )
         .join('&');
 
-    for (final host in _lyricsPlusHosts) {
-      try {
-        final uri = Uri.parse('$host/v1/ttml/get?$queryStr');
-        final response = await _client
-            .get(uri, headers: _defaultHeaders)
-            .timeout(_providerTimeout);
-        if (response.statusCode != 200) continue;
+    final mirrorResults = await Future.wait<String?>(
+      _lyricsPlusHosts.map((host) async {
+        try {
+          final uri = Uri.parse('$host/v1/ttml/get?$queryStr');
+          final response = await _client
+              .get(uri, headers: _defaultHeaders)
+              .timeout(_providerTimeout);
+          if (response.statusCode != 200) return null;
 
-        final decoded =
-            jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
-        if (decoded is! Map<String, dynamic>) continue;
+          final decoded =
+              jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
+          if (decoded is! Map<String, dynamic>) return null;
 
-        final ttml = decoded['ttml'];
-        if (ttml is String && ttml.trim().isNotEmpty) {
-          final converted = TtmlParser.toEnhancedLrc(ttml);
-          if (converted != null && scoreLrcQuality(converted) > 0) {
-            return converted;
+          final ttml = decoded['ttml'];
+          if (ttml is String && ttml.trim().isNotEmpty) {
+            final converted = TtmlParser.toEnhancedLrc(ttml);
+            if (converted != null && scoreLrcQuality(converted) > 0) {
+              return converted;
+            }
           }
-        }
 
-        final lyricsArray = decoded['lyrics'];
-        if (lyricsArray is List<dynamic> && lyricsArray.isNotEmpty) {
-          final converted = _serializeLyricsPlusArray(lyricsArray);
-          if (converted != null && scoreLrcQuality(converted) > 0) {
-            return converted;
+          final lyricsArray = decoded['lyrics'];
+          if (lyricsArray is List<dynamic> && lyricsArray.isNotEmpty) {
+            final converted = _serializeLyricsPlusArray(lyricsArray);
+            if (converted != null && scoreLrcQuality(converted) > 0) {
+              return converted;
+            }
           }
+        } catch (_) {
+          // Ignore transient mirror errors.
         }
-      } catch (_) {
-        // Continue to next mirror/provider on transient error.
+        return null;
+      }),
+    );
+
+    String? bestMirror;
+    var bestScore = 0;
+    for (final candidate in mirrorResults) {
+      final score = scoreLrcQuality(candidate);
+      if (score > bestScore) {
+        bestScore = score;
+        bestMirror = candidate;
       }
     }
-    return null;
+    return bestMirror;
   }
 
   static String? _serializeLyricsPlusArray(List<dynamic> lyricsArray) {
@@ -212,7 +225,9 @@ class LyricsAggregatorService {
           if (syl is! Map<String, dynamic>) continue;
           final wStartMs = _asInt(syl['time']) ?? lineStartMs;
           final wDurMs = _asInt(syl['duration']) ?? 0;
-          final rawText = (syl['text'] as String?) ?? '';
+          final rawText = TtmlParser.decodeHtmlEntities(
+            (syl['text'] as String?) ?? '',
+          );
           if (rawText.trim().isEmpty) continue;
 
           final cleanedWord = rawText.trimLeft();
@@ -247,7 +262,9 @@ class LyricsAggregatorService {
         }
       }
 
-      final plainText = ((item['text'] as String?) ?? '').trim();
+      final plainText = TtmlParser.decodeHtmlEntities(
+        ((item['text'] as String?) ?? '').trim(),
+      );
       if (plainText.isNotEmpty) {
         lines.add((startMs: lineStartMs, text: '$lineStartTag$plainText'));
       }

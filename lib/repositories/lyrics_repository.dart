@@ -150,7 +150,14 @@ class LyricsRepository {
     final future = () async {
       final durationSeconds =
           song.duration > 0 ? (song.duration / 1000).round() : null;
-      final videoId = YouTubeMusicService.extractVideoId(song.filePath);
+      String? videoId = YouTubeMusicService.extractVideoId(song.filePath);
+      if (videoId == null || videoId.isEmpty) {
+        if (song.id.startsWith('local_ytm_') && song.id.length > 10) {
+          videoId = song.id.substring(10).trim();
+        } else if (song.id.startsWith('ytm_') && song.id.length > 4) {
+          videoId = song.id.substring(4).trim();
+        }
+      }
       final aggregator = _aggregatorService;
       final raw = aggregator != null
           ? await aggregator.fetchLyrics(

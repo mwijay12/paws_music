@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -167,6 +168,8 @@ class _LyricsMotionEngineState extends State<LyricsMotionEngine> {
   static const double _estimatedLineExtent = 78.0;
   static const double _viewportTargetAlignment = 0.42;
   static const int _maxWordRangeCacheEntries = 128;
+  static const int _maxPostFrameRefineAttempts = 3;
+  static const Duration _autoResumeDelay = Duration(seconds: 4);
 
   late ScrollController _scrollController;
   late bool _ownsScrollController;
@@ -180,6 +183,9 @@ class _LyricsMotionEngineState extends State<LyricsMotionEngine> {
   bool _isUserScrolling = false;
   int _lastScrolledIndex = -1;
   bool _postFrameRefineScheduled = false;
+  int _refineAttempts = 0;
+  int _refineTargetIndex = -1;
+  Timer? _userScrollResumeTimer;
 
   @override
   void initState() {
@@ -246,6 +252,15 @@ class _LyricsMotionEngineState extends State<LyricsMotionEngine> {
       _wordRangeCache.clear();
       _lastScrolledIndex = -1;
       _isUserScrolling = false;
+      _refineAttempts = 0;
+      _refineTargetIndex = -1;
+      _userScrollResumeTimer?.cancel();
+      _userScrollResumeTimer = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _activeIndexNotifier.value >= 0) {
+          _scrollToLine(_activeIndexNotifier.value, force: true);
+        }
+      });
     }
     if (oldWidget.lyrics != widget.lyrics ||
         oldWidget.delayMs != widget.delayMs ||
@@ -256,6 +271,8 @@ class _LyricsMotionEngineState extends State<LyricsMotionEngine> {
 
   @override
   void dispose() {
+    _userScrollResumeTimer?.cancel();
+    _userScrollResumeTimer = null;
     _appearanceSub?.close();
     _appearanceSub = null;
     _subscribedContainer = null;
@@ -351,8 +368,14 @@ class _LyricsMotionEngineState extends State<LyricsMotionEngine> {
       final viewportHeight = position.viewportDimension;
       final bias = viewportHeight * _viewportTargetAlignment;
       targetOffset = (index * _estimatedLineExtent) - bias;
-      if (!_postFrameRefineScheduled) {
+      if (_refineTargetIndex != index) {
+        _refineTargetIndex = index;
+        _refineAttempts = 0;
+      }
+      if (!_postFrameRefineScheduled &&
+          _refineAttempts < _maxPostFrameRefineAttempts) {
         _postFrameRefineScheduled = true;
+        _refineAttempts++;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _postFrameRefineScheduled = false;
           if (mounted && !_isUserScrolling && _activeIndexNotifier.value == index) {
@@ -360,6 +383,9 @@ class _LyricsMotionEngineState extends State<LyricsMotionEngine> {
           }
         });
       }
+    } else {
+      _refineAttempts = 0;
+      _refineTargetIndex = index;
     }
 
     final clamped = targetOffset.clamp(
@@ -381,7 +407,7 @@ class _LyricsMotionEngineState extends State<LyricsMotionEngine> {
     }
 
     final speedFactor = widget.animationSpeed.clamp(0.7, 1.4);
-    final durationMs = (420 / speedFactor).round().clamp(220, 620);
+    final durationMs = (280 / speedFactor).round().clamp(160, 380);
     _scrollController.animateTo(
       clamped,
       duration: Duration(milliseconds: durationMs),
@@ -395,12 +421,29 @@ class _LyricsMotionEngineState extends State<LyricsMotionEngine> {
     final isManualDirection = notification is UserScrollNotification &&
         notification.direction != ScrollDirection.idle;
 
-    if ((isManualStart || isManualDirection) && !_isUserScrolling) {
-      setState(() => _isUserScrolling = true);
+    if (isManualStart || isManualDirection) {
+      _userScrollResumeTimer?.cancel();
+      _userScrollResumeTimer = null;
+      if (!_isUserScrolling) {
+        setState(() => _isUserScrolling = true);
+      }
+      return;
+    }
+
+    if (notification is ScrollEndNotification && _isUserScrolling) {
+      _userScrollResumeTimer?.cancel();
+      _userScrollResumeTimer = Timer(_autoResumeDelay, () {
+        if (!mounted || !_isUserScrolling) return;
+        setState(() => _isUserScrolling = false);
+        _lastScrolledIndex = -1;
+        _scrollToLine(_activeIndexNotifier.value, force: true);
+      });
     }
   }
 
   void _resyncToActiveLine() {
+    _userScrollResumeTimer?.cancel();
+    _userScrollResumeTimer = null;
     HapticFeedback.selectionClick();
     setState(() => _isUserScrolling = false);
     _lastScrolledIndex = -1;
@@ -470,7 +513,16 @@ class _LyricsMotionEngineState extends State<LyricsMotionEngine> {
                       secondaryText: secondaryText,
                       onTap: widget.onTapLine == null
                           ? null
-                          : () => widget.onTapLine!(line),
+                          : () {
+                              _userScrollResumeTimer?.cancel();
+                              _userScrollResumeTimer = null;
+                              if (_isUserScrolling) {
+                                setState(() => _isUserScrolling = false);
+                              }
+                              _lastScrolledIndex = -1;
+                              widget.positionController.snapTo(line.timestamp);
+                              widget.onTapLine!(line);
+                            },
                       onLongPress: widget.onLongPressLine == null
                           ? null
                           : () => widget.onLongPressLine!(index),

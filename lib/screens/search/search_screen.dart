@@ -8,6 +8,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/services/youtube/youtube_innertube_service.dart';
+import '../../core/services/youtube/youtube_music_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/app_utils.dart';
 import '../../models/song.dart';
@@ -25,27 +27,37 @@ import '../../widgets/error_state_view.dart';
 import '../../widgets/loading_skeletons.dart';
 import '../../widgets/song_list_tile.dart';
 
-enum _SearchFilter { all, songs, youtubeMusic, artists, albums }
+enum _SearchFilter { all, songs, artists, albums }
 
-enum _TopResultKind { artist, album, song }
+enum _TopResultKind { ytm, artist, album, song }
 
 class _TopResultEntry {
+  const _TopResultEntry.ytm(this.ytmItem)
+      : kind = _TopResultKind.ytm,
+        artist = null,
+        album = null,
+        song = null;
+
   const _TopResultEntry.artist(this.artist)
       : kind = _TopResultKind.artist,
+        ytmItem = null,
         album = null,
         song = null;
 
   const _TopResultEntry.album(this.album)
       : kind = _TopResultKind.album,
+        ytmItem = null,
         artist = null,
         song = null;
 
   const _TopResultEntry.song(this.song)
       : kind = _TopResultKind.song,
+        ytmItem = null,
         artist = null,
         album = null;
 
   final _TopResultKind kind;
+  final YtmHomeItem? ytmItem;
   final ArtistInfo? artist;
   final AlbumInfo? album;
   final Song? song;
@@ -65,15 +77,25 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   final FocusNode _focusNode = FocusNode();
   Timer? _debounceTimer;
   _SearchFilter _selectedFilter = _SearchFilter.all;
-  SearchResult? _cachedResult;
+  SearchResult? _cachedLocalResult;
+  YtmSearchResult? _cachedYtmResult;
   String _cachedResultQuery = '';
+
+  YtmSearchFilter _toYtmFilter(_SearchFilter filter) => switch (filter) {
+        _SearchFilter.all => YtmSearchFilter.all,
+        _SearchFilter.songs => YtmSearchFilter.songs,
+        _SearchFilter.artists => YtmSearchFilter.artists,
+        _SearchFilter.albums => YtmSearchFilter.albums,
+      };
 
   @override
   void initState() {
     super.initState();
     final currentQuery = ref.read(searchQueryProvider);
-    if (currentQuery.isNotEmpty) {
-      _searchController.text = currentQuery;
+    final ytmQuery = ref.read(ytmSearchQueryProvider);
+    final initial = currentQuery.isNotEmpty ? currentQuery : ytmQuery;
+    if (initial.isNotEmpty) {
+      _searchController.text = initial;
     }
   }
 
@@ -91,13 +113,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       if (!mounted) return;
       final trimmed = value.trim();
       ref.read(searchQueryProvider.notifier).setQuery(value);
+      ref.read(ytmSearchQueryProvider.notifier).setQuery(trimmed);
       if (trimmed.isNotEmpty) {
         ref.read(recentSearchesProvider.notifier).addQuery(trimmed);
-        if (_selectedFilter == _SearchFilter.youtubeMusic) {
-          ref.read(ytmSearchQueryProvider.notifier).setQuery(trimmed);
-        }
-      } else if (_selectedFilter == _SearchFilter.youtubeMusic) {
-        ref.read(ytmSearchQueryProvider.notifier).setQuery('');
       }
     });
   }
@@ -105,7 +123,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void _clearSearch() {
     _searchController.clear();
     _debounceTimer?.cancel();
-    _cachedResult = null;
+    _cachedLocalResult = null;
+    _cachedYtmResult = null;
     _cachedResultQuery = '';
     ref.read(searchQueryProvider.notifier).clear();
     ref.read(ytmSearchQueryProvider.notifier).setQuery('');
@@ -117,52 +136,29 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     _searchController.selection = TextSelection.fromPosition(
       TextPosition(offset: query.length),
     );
-    ref.read(searchQueryProvider.notifier).setQuery(query);
     final trimmed = query.trim();
+    ref.read(searchQueryProvider.notifier).setQuery(query);
+    ref.read(ytmSearchQueryProvider.notifier).setQuery(trimmed);
     if (trimmed.isNotEmpty) {
       ref.read(recentSearchesProvider.notifier).addQuery(trimmed);
-      if (_selectedFilter == _SearchFilter.youtubeMusic) {
-        ref.read(ytmSearchQueryProvider.notifier).setQuery(trimmed);
-      }
-    } else if (_selectedFilter == _SearchFilter.youtubeMusic) {
-      ref.read(ytmSearchQueryProvider.notifier).setQuery('');
     }
   }
 
   void _selectFilter(_SearchFilter filter, String currentQuery) {
     HapticFeedback.selectionClick();
     setState(() => _selectedFilter = filter);
-    if (filter == _SearchFilter.youtubeMusic) {
-      final controllerText = _searchController.text.trim();
-      final activeQuery =
-          controllerText.isNotEmpty ? controllerText : currentQuery.trim();
-      if (activeQuery.isNotEmpty) {
-        if (_searchController.text != activeQuery) {
-          _searchController.text = activeQuery;
-          _searchController.selection = TextSelection.fromPosition(
-            TextPosition(offset: activeQuery.length),
-          );
-        }
-        ref.read(ytmSearchQueryProvider.notifier).setQuery(activeQuery);
-      } else {
-        final ytmQuery = ref.read(ytmSearchQueryProvider).trim();
-        if (ytmQuery.isNotEmpty) {
-          _searchController.text = ytmQuery;
-          _searchController.selection = TextSelection.fromPosition(
-            TextPosition(offset: ytmQuery.length),
-          );
-          ref.read(searchQueryProvider.notifier).setQuery(ytmQuery);
-        } else {
-          _searchController.clear();
-        }
-      }
+    final trimmed = _searchController.text.trim().isNotEmpty
+        ? _searchController.text.trim()
+        : currentQuery.trim();
+    if (trimmed.isNotEmpty) {
+      ref.read(ytmSearchQueryProvider.notifier).setQuery(trimmed);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     ref.listen<String>(ytmSearchQueryProvider, (prev, next) {
-      if (_selectedFilter != _SearchFilter.youtubeMusic || !mounted) return;
+      if (!mounted) return;
       final trimmedNext = next.trim();
       if (trimmedNext.isEmpty) {
         if (_searchController.text.isNotEmpty ||
@@ -191,7 +187,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final filters = <(_SearchFilter, String)>[
       (_SearchFilter.all, strings.filterAll),
       (_SearchFilter.songs, strings.filterSongs),
-      (_SearchFilter.youtubeMusic, strings.filterYouTubeMusic),
       (_SearchFilter.artists, strings.filterArtists),
       (_SearchFilter.albums, strings.filterAlbums),
     ];
@@ -576,25 +571,37 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     String query,
     AppStrings strings,
   ) {
-    if (_selectedFilter == _SearchFilter.youtubeMusic) {
-      return _buildYouTubeSearchResults(query);
-    }
+    final trimmedQuery = query.trim();
+    final ytmFilter = _toYtmFilter(_selectedFilter);
+    final ytmArgs = (query: trimmedQuery, filter: ytmFilter);
+    final ytmAsync = ref.watch(ytmUnifiedSearchProvider(ytmArgs));
 
     final isVi = strings.language == AppLanguage.vi;
-    final hasFreshData = searchResultsAsync.hasValue;
-    if (hasFreshData) {
-      _cachedResult = searchResultsAsync.value;
+    final hasFreshLocal = searchResultsAsync.hasValue;
+    final hasFreshYtm = ytmAsync.hasValue;
+    if (hasFreshLocal) {
+      _cachedLocalResult = searchResultsAsync.value;
+      _cachedResultQuery = query;
+    }
+    if (hasFreshYtm) {
+      _cachedYtmResult = ytmAsync.value;
       _cachedResultQuery = query;
     }
 
     final isLoading = searchResultsAsync.isLoading ||
-        searchResultsAsync.isRefreshing;
-    final retainedResult =
-        searchResultsAsync.value ?? _cachedResult;
-    final retainedQuery = hasFreshData ? query : _cachedResultQuery;
+        searchResultsAsync.isRefreshing ||
+        ytmAsync.isLoading ||
+        ytmAsync.isRefreshing;
+    final retainedLocal = searchResultsAsync.value ?? _cachedLocalResult;
+    final retainedYtm = ytmAsync.value ?? _cachedYtmResult;
+    final retainedQuery =
+        (hasFreshLocal || hasFreshYtm) ? query : _cachedResultQuery;
 
-    if (searchResultsAsync.hasError && retainedResult == null) {
-      final error = searchResultsAsync.error;
+    final bothEmpty = (retainedLocal == null || retainedLocal.isEmpty) &&
+        (retainedYtm == null || retainedYtm.isEmpty);
+
+    if (ytmAsync.hasError && searchResultsAsync.hasError && bothEmpty) {
+      final error = ytmAsync.error;
       return Center(
         child: ErrorStateView(
           title: isVi ? 'Lỗi tìm kiếm' : 'Search Error',
@@ -605,60 +612,123 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               : (isVi
                   ? 'Không thể thực hiện tìm kiếm lúc này. Vui lòng thử lại.'
                   : 'Unable to complete your search right now. Please try again.'),
-          onRetry: () => ref.invalidate(searchResultsProvider),
+          onRetry: () {
+            ref.invalidate(ytmUnifiedSearchProvider(ytmArgs));
+            ref.invalidate(searchResultsProvider);
+          },
         ),
       );
     }
 
-    if (retainedResult == null) {
-      return const SingleChildScrollView(
-        padding: EdgeInsets.symmetric(vertical: 16),
-        child: SongListSkeleton(itemCount: 8),
-      );
+    if (retainedLocal == null && retainedYtm == null) {
+      if (isLoading) {
+        return const SingleChildScrollView(
+          padding: EdgeInsets.symmetric(vertical: 16),
+          child: SongListSkeleton(itemCount: 8),
+        );
+      }
+      if (ytmAsync.hasError) {
+        final error = ytmAsync.error;
+        return Center(
+          child: ErrorStateView(
+            title: isVi
+                ? 'YouTube Music không khả dụng'
+                : 'YouTube Music Unavailable',
+            message: error is SocketException
+                ? (isVi
+                    ? 'Bạn đang ngoại tuyến. Hãy kiểm tra kết nối mạng và thử lại.'
+                    : 'You appear to be offline. Check your connection and try again.')
+                : (isVi
+                    ? 'Không thể tải kết quả tìm kiếm lúc này. Vui lòng thử lại.'
+                    : 'Unable to load search results right now. Please try again.'),
+            onRetry: () => ref.invalidate(ytmUnifiedSearchProvider(ytmArgs)),
+          ),
+        );
+      }
     }
+
+    final effectiveLocal = retainedLocal ?? const SearchResult();
+    final effectiveYtm = retainedYtm ?? const YtmSearchResult();
 
     final sections = _buildCategorySections(
       context,
-      retainedResult,
+      effectiveLocal,
+      effectiveYtm,
       strings,
       query: retainedQuery.isNotEmpty ? retainedQuery : query,
     );
 
     Widget content;
-    if (retainedResult.isEmpty || sections.isEmpty) {
-      content = Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 185),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              EmptyStateView.search(
-                query: query,
-                onClear: _clearSearch,
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                key: const ValueKey('search_ytm_cta_button'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, kMinInteractiveDimension),
-                ),
-                onPressed: () =>
-                    _selectFilter(_SearchFilter.youtubeMusic, query),
-                icon: const Icon(Icons.travel_explore_rounded, size: 20),
-                label: Text(
-                  isVi
-                      ? 'Tìm trên YouTube Music'
-                      : 'Search on YouTube Music',
-                ),
-              ),
-            ],
+    if (sections.isEmpty) {
+      if (ytmAsync.hasError && !_isTestEnv) {
+        final error = ytmAsync.error;
+        content = Center(
+          child: ErrorStateView(
+            title: isVi
+                ? 'YouTube Music không khả dụng'
+                : 'YouTube Music Unavailable',
+            message: error is SocketException
+                ? (isVi
+                    ? 'Bạn đang ngoại tuyến. Hãy kiểm tra kết nối mạng và thử lại.'
+                    : 'You appear to be offline. Check your connection and try again.')
+                : (isVi
+                    ? 'Không thể tải kết quả YouTube Music lúc này. Vui lòng thử lại.'
+                    : 'Unable to load YouTube Music results right now. Please try again.'),
+            onRetry: () => ref.invalidate(ytmUnifiedSearchProvider(ytmArgs)),
           ),
-        ),
-      );
+        );
+      } else {
+        content = Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 185),
+            child: EmptyStateView.search(
+              query: query,
+              onClear: _clearSearch,
+            ),
+          ),
+        );
+      }
     } else {
       content = ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 185),
-        children: sections,
+        children: [
+          if (ytmAsync.hasError && !_isTestEnv)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.wifi_off_rounded,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isVi
+                            ? 'Đang hiển thị kết quả trong thư viện máy (YouTube Music tạm lỗi).'
+                            : 'Showing library results (YouTube Music unavailable).',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          ref.invalidate(ytmUnifiedSearchProvider(ytmArgs)),
+                      child: Text(isVi ? 'Thử lại' : 'Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ...sections,
+        ],
       );
     }
 
@@ -674,51 +744,106 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
   }
 
-  _TopResultEntry? _resolveTopResult(SearchResult result, String query) {
+  _TopResultEntry? _resolveTopResult(
+    SearchResult localResult,
+    YtmSearchResult ytmResult,
+    String query,
+  ) {
+    // 1. Prefer YouTube Music's own Top Result card when available.
+    if (ytmResult.topResult != null) {
+      return _TopResultEntry.ytm(ytmResult.topResult!);
+    }
+
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return null;
 
-    // 1. Exact/prefix Artist match
-    for (final a in result.artists) {
+    // 2. Fallback to YouTube Music songs/artists/albums when local is empty.
+    if (localResult.isEmpty) {
+      if (ytmResult.artists.isNotEmpty) {
+        return _TopResultEntry.ytm(ytmResult.artists.first);
+      }
+      if (ytmResult.songs.isNotEmpty) {
+        return _TopResultEntry.song(ytmResult.songs.first);
+      }
+      if (ytmResult.albums.isNotEmpty) {
+        return _TopResultEntry.ytm(ytmResult.albums.first);
+      }
+      return null;
+    }
+
+    // 3. Exact/prefix local Artist -> Album -> Song match
+    for (final a in localResult.artists) {
       if (a.name.toLowerCase() == q) return _TopResultEntry.artist(a);
     }
-    for (final a in result.artists) {
+    for (final a in localResult.artists) {
       if (a.name.toLowerCase().startsWith(q)) return _TopResultEntry.artist(a);
     }
-
-    // 2. Exact/prefix Album match
-    for (final al in result.albums) {
+    for (final al in localResult.albums) {
       if (al.name.toLowerCase() == q) return _TopResultEntry.album(al);
     }
-    for (final al in result.albums) {
+    for (final al in localResult.albums) {
       if (al.name.toLowerCase().startsWith(q)) return _TopResultEntry.album(al);
     }
-
-    // 3. Exact/prefix Song match
-    for (final s in result.songs) {
+    for (final s in localResult.songs) {
       if (s.title.toLowerCase() == q) return _TopResultEntry.song(s);
     }
-    for (final s in result.songs) {
+    for (final s in localResult.songs) {
       if (s.title.toLowerCase().startsWith(q)) return _TopResultEntry.song(s);
     }
 
-    // 4. Fallback priority: Artist -> Album -> Song
-    if (result.artists.isNotEmpty) {
-      return _TopResultEntry.artist(result.artists.first);
+    if (ytmResult.songs.isNotEmpty && localResult.artists.isEmpty) {
+      return _TopResultEntry.song(ytmResult.songs.first);
     }
-    if (result.albums.isNotEmpty) {
-      return _TopResultEntry.album(result.albums.first);
+    if (localResult.artists.isNotEmpty) {
+      return _TopResultEntry.artist(localResult.artists.first);
     }
-    if (result.songs.isNotEmpty) {
-      return _TopResultEntry.song(result.songs.first);
+    if (localResult.albums.isNotEmpty) {
+      return _TopResultEntry.album(localResult.albums.first);
+    }
+    if (localResult.songs.isNotEmpty) {
+      return _TopResultEntry.song(localResult.songs.first);
     }
     return null;
+  }
+
+  void _openYtmItem(YtmHomeItem item, List<Song> queueContext) {
+    if (item.song != null) {
+      final playerService = ref.read(audioPlayerServiceProvider);
+      final queue = queueContext.isNotEmpty ? queueContext : [item.song!];
+      final idx = queue.indexWhere((s) => s.id == item.song!.id);
+      if (idx >= 0) {
+        unawaited(playerService.playQueue(queue, startIndex: idx));
+      } else {
+        unawaited(playerService.playQueue([item.song!, ...queue], startIndex: 0));
+      }
+      context.push(AppRoutes.player);
+      return;
+    }
+    if (item.type == YtmHomeItemType.artist) {
+      _applySearchQuery(item.title);
+      return;
+    }
+    final playlist = item.playlist ??
+        (item.browseId != null && item.browseId!.isNotEmpty
+            ? YtmPlaylistInfo(
+                id: YouTubeInnerTubeService.normalizeRawPlaylistId(
+                  item.browseId!,
+                ),
+                browseId: item.browseId!,
+                title: item.title,
+                subtitle: item.subtitle,
+                thumbnailUrl: item.thumbnailUrl,
+              )
+            : null);
+    if (playlist != null) {
+      context.push(AppRoutes.ytmPlaylist, extra: playlist);
+    }
   }
 
   Widget _buildTopResultCard(
     BuildContext context,
     _TopResultEntry entry,
-    SearchResult result,
+    List<Song> combinedSongs,
     AppStrings strings,
   ) {
     final theme = Theme.of(context);
@@ -734,6 +859,33 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final VoidCallback onOpen;
 
     switch (entry.kind) {
+      case _TopResultKind.ytm:
+        final item = entry.ytmItem!;
+        final isArtist = item.type == YtmHomeItemType.artist;
+        final isSong = item.song != null;
+        leading = isArtist
+            ? _buildArtistAvatar(
+                context: context,
+                artworkPath: item.thumbnailUrl,
+                backgroundColor: isDark
+                    ? theme.colorScheme.surfaceContainerHighest
+                    : theme.colorScheme.primaryContainer,
+                radius: 30,
+              )
+            : ArtworkImage(
+                artworkPath: item.thumbnailUrl,
+                size: 60,
+                borderRadius: BorderRadius.circular(14),
+              );
+        title = item.title;
+        subtitle = item.subtitle.isNotEmpty ? item.subtitle : 'YouTube Music';
+        actionIcon =
+            isSong ? Icons.play_arrow_rounded : Icons.arrow_forward_rounded;
+        actionTooltip = isSong
+            ? (isVi ? 'Phát ngay' : 'Play')
+            : (isVi ? 'Mở' : 'Open');
+        onOpen = () => _openYtmItem(item, combinedSongs);
+        break;
       case _TopResultKind.artist:
         final artist = entry.artist!;
         leading = _buildArtistAvatar(
@@ -761,8 +913,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           borderRadius: BorderRadius.circular(14),
         );
         title = album.name;
-        subtitle =
-            '${isVi ? 'Album' : 'Album'} • ${album.artist}';
+        subtitle = '${isVi ? 'Album' : 'Album'} • ${album.artist}';
         actionIcon = Icons.arrow_forward_rounded;
         actionTooltip = isVi ? 'Mở album' : 'Open album';
         onOpen = () => context.push(
@@ -777,16 +928,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           borderRadius: BorderRadius.circular(14),
         );
         title = song.title;
-        subtitle =
-            '${isVi ? 'Bài hát' : 'Song'} • ${song.artist}';
+        subtitle = '${isVi ? 'Bài hát' : 'Song'} • ${song.artist}';
         actionIcon = Icons.play_arrow_rounded;
         actionTooltip = isVi ? 'Phát ngay' : 'Play';
         onOpen = () {
           final playerService = ref.read(audioPlayerServiceProvider);
-          final index = result.songs.indexWhere((s) => s.id == song.id);
-          playerService.playQueue(
-            result.songs,
-            startIndex: index >= 0 ? index : 0,
+          final index = combinedSongs.indexWhere((s) => s.id == song.id);
+          unawaited(
+            playerService.playQueue(
+              combinedSongs.isNotEmpty ? combinedSongs : [song],
+              startIndex: index >= 0 ? index : 0,
+            ),
           );
           context.push(AppRoutes.player);
         };
@@ -873,7 +1025,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   List<Widget> _buildCategorySections(
     BuildContext context,
-    SearchResult result,
+    SearchResult localResult,
+    YtmSearchResult ytmResult,
     AppStrings strings, {
     String query = '',
   }) {
@@ -882,8 +1035,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final isVi = strings.language == AppLanguage.vi;
 
+    // Combine YouTube Music songs (primary) + non-duplicate local songs.
+    final combinedSongs = <Song>[];
+    final seenSongKeys = <String>{};
+    String songDedupKey(Song s) {
+      final vid = YouTubeMusicService.extractVideoId(s.filePath);
+      if (vid != null && vid.isNotEmpty) return 'ytm:$vid';
+      return '${s.title.trim().toLowerCase()}|${s.artist.trim().toLowerCase()}';
+    }
+
+    for (final s in ytmResult.songs) {
+      if (seenSongKeys.add(songDedupKey(s))) combinedSongs.add(s);
+    }
+    for (final s in localResult.songs) {
+      if (seenSongKeys.add(songDedupKey(s))) combinedSongs.add(s);
+    }
+
     final topResult = _selectedFilter == _SearchFilter.all
-        ? _resolveTopResult(result, query)
+        ? _resolveTopResult(localResult, ytmResult, query)
         : null;
 
     if (topResult != null) {
@@ -893,26 +1062,55 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       widgets.add(
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: _buildTopResultCard(context, topResult, result, strings),
+          child: _buildTopResultCard(context, topResult, combinedSongs, strings),
         ),
       );
     }
 
-    final remainingSongs = (topResult?.kind == _TopResultKind.song)
-        ? result.songs.where((s) => s.id != topResult!.song!.id).toList()
-        : result.songs;
-    final remainingArtists = (topResult?.kind == _TopResultKind.artist)
-        ? result.artists
-            .where((a) => a.name != topResult!.artist!.name)
-            .toList()
-        : result.artists;
-    final remainingAlbums = (topResult?.kind == _TopResultKind.album)
-        ? result.albums
-            .where((al) => al.name != topResult!.album!.name)
-            .toList()
-        : result.albums;
+    final topSongId = topResult?.kind == _TopResultKind.song
+        ? topResult!.song?.id
+        : (topResult?.kind == _TopResultKind.ytm
+            ? topResult!.ytmItem?.song?.id
+            : null);
+    final remainingSongs = topSongId != null
+        ? combinedSongs.where((s) => s.id != topSongId).toList()
+        : combinedSongs;
 
-    // Songs Section
+    final topLocalArtistName =
+        topResult?.kind == _TopResultKind.artist ? topResult!.artist!.name : null;
+    final remainingLocalArtists = topLocalArtistName != null
+        ? localResult.artists.where((a) => a.name != topLocalArtistName).toList()
+        : localResult.artists;
+    final topYtmArtistId = (topResult?.kind == _TopResultKind.ytm &&
+            topResult!.ytmItem?.type == YtmHomeItemType.artist)
+        ? topResult.ytmItem!.id
+        : null;
+    final remainingYtmArtists = topYtmArtistId != null
+        ? ytmResult.artists.where((a) => a.id != topYtmArtistId).toList()
+        : ytmResult.artists;
+
+    final topLocalAlbumName =
+        topResult?.kind == _TopResultKind.album ? topResult!.album!.name : null;
+    final remainingLocalAlbums = topLocalAlbumName != null
+        ? localResult.albums.where((al) => al.name != topLocalAlbumName).toList()
+        : localResult.albums;
+    final topYtmAlbumId = (topResult?.kind == _TopResultKind.ytm &&
+            topResult!.ytmItem?.type == YtmHomeItemType.album)
+        ? topResult.ytmItem!.id
+        : null;
+    final remainingYtmAlbums = topYtmAlbumId != null
+        ? ytmResult.albums.where((al) => al.id != topYtmAlbumId).toList()
+        : ytmResult.albums;
+
+    final topYtmPlaylistId = (topResult?.kind == _TopResultKind.ytm &&
+            topResult!.ytmItem?.type == YtmHomeItemType.playlist)
+        ? topResult.ytmItem!.id
+        : null;
+    final remainingYtmPlaylists = topYtmPlaylistId != null
+        ? ytmResult.playlists.where((p) => p.id != topYtmPlaylistId).toList()
+        : ytmResult.playlists;
+
+    // Songs Section (YouTube Music primary + local deduplicated)
     if ((_selectedFilter == _SearchFilter.all ||
             _selectedFilter == _SearchFilter.songs) &&
         remainingSongs.isNotEmpty) {
@@ -920,51 +1118,103 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         _buildSectionHeader('${strings.filterSongs} (${remainingSongs.length})'),
       );
       for (final song in remainingSongs) {
+        final isYtm = YouTubeMusicService.isYouTubeSong(song);
         widgets.add(
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Material(
-              color: theme.colorScheme.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(16),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: SongListTile(
-                  song: song,
-                  showFavoriteButton: true,
-                  onTap: () {
-                    final playerService = ref.read(audioPlayerServiceProvider);
-                    final index = result.songs.indexOf(song);
-                    playerService.playQueue(
-                      result.songs,
-                      startIndex: index >= 0 ? index : 0,
-                    );
-                    context.push(AppRoutes.player);
-                  },
-                  onFavoriteToggle: () async {
-                    await ref
-                        .read(favoritesRepositoryProvider)
-                        .toggleFavorite(song.id);
-                    ref.invalidate(favoriteSongsProvider);
-                    ref.invalidate(searchResultsProvider);
-                  },
-                ),
-              ),
-            ),
+            child: isYtm
+                ? _SquareResultCard(
+                    isDark: isDark,
+                    leading: ArtworkImage(
+                      artworkPath: song.artworkPath,
+                      size: 50,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    title: song.title,
+                    subtitle: song.duration > 0
+                        ? '${song.artist} • ${AppUtils.formatDuration(song.duration)}'
+                        : song.artist,
+                    trailingIcon: Icons.play_arrow_rounded,
+                    onTap: () {
+                      final playerService =
+                          ref.read(audioPlayerServiceProvider);
+                      final index =
+                          combinedSongs.indexWhere((s) => s.id == song.id);
+                      unawaited(
+                        playerService.playQueue(
+                          combinedSongs,
+                          startIndex: index >= 0 ? index : 0,
+                        ),
+                      );
+                      context.push(AppRoutes.player);
+                    },
+                  )
+                : Material(
+                    color: theme.colorScheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(16),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: SongListTile(
+                        song: song,
+                        showFavoriteButton: true,
+                        onTap: () {
+                          final playerService =
+                              ref.read(audioPlayerServiceProvider);
+                          final index =
+                              combinedSongs.indexWhere((s) => s.id == song.id);
+                          playerService.playQueue(
+                            combinedSongs,
+                            startIndex: index >= 0 ? index : 0,
+                          );
+                          context.push(AppRoutes.player);
+                        },
+                        onFavoriteToggle: () async {
+                          await ref
+                              .read(favoritesRepositoryProvider)
+                              .toggleFavorite(song.id);
+                          ref.invalidate(favoriteSongsProvider);
+                          ref.invalidate(searchResultsProvider);
+                        },
+                      ),
+                    ),
+                  ),
           ),
         );
       }
     }
 
-    // Artists Section
+    // Artists Section (YouTube Music + local)
+    final totalArtists =
+        remainingYtmArtists.length + remainingLocalArtists.length;
     if ((_selectedFilter == _SearchFilter.all ||
             _selectedFilter == _SearchFilter.artists) &&
-        remainingArtists.isNotEmpty) {
+        totalArtists > 0) {
       widgets.add(
-        _buildSectionHeader(
-          '${strings.filterArtists} (${remainingArtists.length})',
-        ),
+        _buildSectionHeader('${strings.filterArtists} ($totalArtists)'),
       );
-      for (final artist in remainingArtists) {
+      for (final artist in remainingYtmArtists) {
+        widgets.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _SquareResultCard(
+              isDark: isDark,
+              leading: _buildArtistAvatar(
+                context: context,
+                artworkPath: artist.thumbnailUrl,
+                backgroundColor: isDark
+                    ? theme.colorScheme.surfaceContainerHighest
+                    : theme.colorScheme.primaryContainer,
+              ),
+              title: artist.title,
+              subtitle: artist.subtitle.isNotEmpty
+                  ? artist.subtitle
+                  : 'YouTube Music',
+              onTap: () => _openYtmItem(artist, combinedSongs),
+            ),
+          ),
+        );
+      }
+      for (final artist in remainingLocalArtists) {
         widgets.add(
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -991,14 +1241,35 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       }
     }
 
-    // Albums Section
+    // Albums Section (YouTube Music + local)
+    final totalAlbums = remainingYtmAlbums.length + remainingLocalAlbums.length;
     if ((_selectedFilter == _SearchFilter.all ||
             _selectedFilter == _SearchFilter.albums) &&
-        remainingAlbums.isNotEmpty) {
+        totalAlbums > 0) {
       widgets.add(
-        _buildSectionHeader('${strings.filterAlbums} (${remainingAlbums.length})'),
+        _buildSectionHeader('${strings.filterAlbums} ($totalAlbums)'),
       );
-      for (final album in remainingAlbums) {
+      for (final album in remainingYtmAlbums) {
+        widgets.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _SquareResultCard(
+              isDark: isDark,
+              leading: ArtworkImage(
+                artworkPath: album.thumbnailUrl,
+                size: 50,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              title: album.title,
+              subtitle: album.subtitle.isNotEmpty
+                  ? album.subtitle
+                  : 'YouTube Music',
+              onTap: () => _openYtmItem(album, combinedSongs),
+            ),
+          ),
+        );
+      }
+      for (final album in remainingLocalAlbums) {
         widgets.add(
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -1023,14 +1294,34 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       }
     }
 
-    // Playlists Section (under All)
-    if (_selectedFilter == _SearchFilter.all && result.playlists.isNotEmpty) {
+    // Playlists Section (under All — YouTube Music + local)
+    final totalPlaylists =
+        remainingYtmPlaylists.length + localResult.playlists.length;
+    if (_selectedFilter == _SearchFilter.all && totalPlaylists > 0) {
       widgets.add(
-        _buildSectionHeader(
-          '${strings.filterPlaylists} (${result.playlists.length})',
-        ),
+        _buildSectionHeader('${strings.filterPlaylists} ($totalPlaylists)'),
       );
-      for (final playlist in result.playlists) {
+      for (final playlist in remainingYtmPlaylists) {
+        widgets.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _SquareResultCard(
+              isDark: isDark,
+              leading: ArtworkImage(
+                artworkPath: playlist.thumbnailUrl,
+                size: 50,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              title: playlist.title,
+              subtitle: playlist.subtitle.isNotEmpty
+                  ? playlist.subtitle
+                  : 'YouTube Music',
+              onTap: () => _openYtmItem(playlist, combinedSongs),
+            ),
+          ),
+        );
+      }
+      for (final playlist in localResult.playlists) {
         widgets.add(
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -1063,11 +1354,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
 
     // Genres Section (under All)
-    if (_selectedFilter == _SearchFilter.all && result.genres.isNotEmpty) {
+    if (_selectedFilter == _SearchFilter.all && localResult.genres.isNotEmpty) {
       widgets.add(
-        _buildSectionHeader('${strings.browseGenres} (${result.genres.length})'),
+        _buildSectionHeader(
+          '${strings.browseGenres} (${localResult.genres.length})',
+        ),
       );
-      for (final genre in result.genres) {
+      for (final genre in localResult.genres) {
         widgets.add(
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -1095,70 +1388,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
 
     return widgets;
-  }
-
-  Widget _buildYouTubeSearchResults(String query) {
-    final ytmAsync = _isTestEnv
-        ? const AsyncData(<Song>[])
-        : ref.watch(ytmSearchResultsProvider);
-    final playerSvc = ref.read(audioPlayerServiceProvider);
-    final isVi = ref.watch(appStringsProvider).language == AppLanguage.vi;
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    return ytmAsync.when(
-      loading: () => const SongListSkeleton(itemCount: 6),
-      error: (e, _) => ErrorStateView(
-        title: isVi
-            ? 'YouTube Music không khả dụng'
-            : 'YouTube Music Unavailable',
-        message: e is SocketException
-            ? (isVi
-                ? 'Bạn đang ngoại tuyến. Hãy kiểm tra kết nối mạng và thử lại.'
-                : 'You appear to be offline. Check your connection and try again.')
-            : (isVi
-                ? 'Không thể tải kết quả YouTube Music lúc này. Hãy thử lại hoặc đăng nhập trong Cài đặt.'
-                : 'Unable to load YouTube Music results right now. Try again or sign in under Settings.'),
-        onRetry: () => ref.invalidate(ytmSearchResultsProvider),
-      ),
-      data: (songs) {
-        if (songs.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 185),
-              child: EmptyStateView.search(
-                query: query,
-                onClear: _clearSearch,
-              ),
-            ),
-          );
-        }
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 185),
-          itemCount: songs.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            final song = songs[index];
-            return _SquareResultCard(
-              isDark: isDark,
-              leading: ArtworkImage(
-                artworkPath: song.artworkPath,
-                size: 50,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              title: song.title,
-              subtitle:
-                  '${song.artist} • ${AppUtils.formatDuration(song.duration)}',
-              trailingIcon: Icons.play_arrow_rounded,
-              onTap: () {
-                unawaited(playerSvc.playQueue(songs, startIndex: index));
-                context.push(AppRoutes.player);
-              },
-            );
-          },
-        );
-      },
-    );
   }
 
   Widget _buildArtistAvatar({

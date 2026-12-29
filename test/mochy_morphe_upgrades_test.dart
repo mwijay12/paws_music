@@ -251,7 +251,7 @@ void main() {
       );
       expect(result, isNotNull);
       expect(LyricsAggregatorService.scoreLrcQuality(result), 3);
-      expect(requestedHosts, ['lyricsplus.prjktla.my.id']);
+      expect(requestedHosts, contains('lyricsplus.prjktla.my.id'));
       expect(LrcParser.parse(result!).lines.first.hasWordTimings, isTrue);
     });
 

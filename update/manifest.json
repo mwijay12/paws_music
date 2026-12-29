@@ -1,19 +1,22 @@
 {
   "schemaVersion": 1,
-  "versionCode": 23,
-  "versionName": "2.0.2",
+  "versionCode": 24,
+  "versionName": "2.0.3",
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.2/app-release.apk",
-  "sha256": "80F20CFAF3AC50A9D1C69D7FECF213EBB593CEC8F1D52C490EFAEA635A1FFAFB",
-  "fileSize": 83897195,
-  "releaseDate": "2026-12-25",
-  "expiresAt": "2027-03-25T00:00:00Z",
+  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.3/app-release.apk",
+  "sha256": "D1CA0D34EA0B646C1CFCD10FA6D6DCE7B7666BB4F8395CCD9EDF288E4672BFD9",
+  "fileSize": 84093839,
+  "releaseDate": "2026-12-29",
+  "expiresAt": "2027-03-29T00:00:00Z",
   "changelog": [
-    "Lấy ảnh bìa vuông HD 1200×1200 trực tiếp từ YouTube Music (WEB_REMIX) cho cả bài tải mới lẫn tự động nâng cấp bài đã tải, loại bỏ ảnh mờ và viền nâu",
-    "Sửa lỗi bóp méo tỉ lệ ảnh (chỉ đặt 1 chiều cacheWidth/cacheHeight trong ArtworkImage) và xóa cache liveImages để cập nhật ảnh bìa nét ngay lập tức",
-    "Khắc phục triệt để lỗi thời lượng 0:00 trong danh sách nhạc đã tải bằng MediaMetadataRetriever, fallback lengthSeconds và tự động lưu bù vào SQLite khi mở danh sách hoặc phát nhạc"
+    "Khắc phục triệt để lỗi crash NullPointerException (Equalizer.getNumberOfBands) khi phát nhạc bằng cách chuyển EQ và LoudnessEnhancer sang tầng native Android AudioEffectsManager",
+    "Ngăn tự động đăng xuất YouTube Music sau ~2 ngày: chỉ xóa phiên khi lỗi khóa thật, gộp cookie accounts.youtube.com, tự khôi phục phiên im lặng qua RotateCookies trước khi báo hết hạn",
+    "Hợp nhất tìm kiếm chính trực tiếp bằng YouTube Music (tự loại bỏ tab tách lẻ, bổ sung nghệ sĩ từ Top Result và kết hợp kết quả cục bộ không trùng lặp)",
+    "Tăng tốc đồng bộ lời bài hát (gọi song song nhà cung cấp, giải mã HTML entities như &#x27;, bắt nhịp phát mượt hơn và tự động cuộn lại sau 4 giây)",
+    "Đưa hộp thoại đổi tài khoản YouTube Music ra giữa màn hình với hiệu ứng Liquid Glass nổi trên MiniPlayer và thanh điều hướng",
+    "Quét đầy đủ các kênh chung Gmail qua cả music.youtube.com và www.youtube.com, ngừng tạo kênh ảo khi đổi tên và tự động đồng bộ tên/handle/avatar mới khi mở app"
   ],
   "signatureAlgorithm": "ed25519",
   "signingKeyId": "paws-ota-2026-01",
-  "manifestSignature": "Erp5EqCaeJT2yq11me67DcTL9w1iPSmWwNBgHOPHzxTD75a29BrjhRlPouXtqrAkjgzx12DkDXMp8LBOTkuICQ=="
+  "manifestSignature": "ghUxLxiEoNj1w6Wl/JgGNrBmKq9iNJeRGwtitYQu6apkl+nduEXX9b2GnLbg53JK/AtW5iUOE0/tQaaw1ySyAQ=="
 }

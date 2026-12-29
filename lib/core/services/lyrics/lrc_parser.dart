@@ -1,3 +1,5 @@
+import 'ttml_parser.dart';
+
 class LyricWord {
   const LyricWord({
     required this.timestamp,
@@ -230,7 +232,9 @@ class LrcParser {
 
     final rawWords = <LyricWord>[];
     Duration? explicitEnd;
-    final prefix = rawAfterLineTimestamps.substring(0, wordMatches.first.start);
+    final prefix = TtmlParser.decodeHtmlEntities(
+      rawAfterLineTimestamps.substring(0, wordMatches.first.start),
+    );
     if (prefix.trim().isNotEmpty) {
       rawWords.add(LyricWord(timestamp: lineTimestamp, text: prefix));
     }
@@ -241,7 +245,9 @@ class LrcParser {
       final nextStart = (i + 1 < wordMatches.length)
           ? wordMatches[i + 1].start
           : rawAfterLineTimestamps.length;
-      final segment = rawAfterLineTimestamps.substring(m.end, nextStart);
+      final segment = TtmlParser.decodeHtmlEntities(
+        rawAfterLineTimestamps.substring(m.end, nextStart),
+      );
       if (segment.isNotEmpty) {
         rawWords.add(LyricWord(timestamp: ts, text: segment));
       } else if (i == wordMatches.length - 1) {
@@ -309,7 +315,12 @@ class LrcParser {
       if (matches.isNotEmpty) {
         foundAnyTimestamp = true;
         final afterLineTags = rawLine.replaceAll(_timestampRegex, '').trim();
-        final cleanText = afterLineTags.replaceAll(_wordTimestampRegex, '').replaceAll(RegExp(r'\s+'), ' ').trim();
+        final cleanText = TtmlParser.decodeHtmlEntities(
+          afterLineTags
+              .replaceAll(_wordTimestampRegex, '')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim(),
+        );
 
         for (final match in matches) {
           final timestamp = _parseDurationMatch(match);
@@ -343,7 +354,7 @@ class LrcParser {
 
     // Fallback: Plain text lyrics without timestamps
     final plainLines = rawLines
-        .map((line) => line.trim())
+        .map((line) => TtmlParser.decodeHtmlEntities(line.trim()))
         .where((line) => line.isNotEmpty)
         .map((line) => LyricLine(timestamp: Duration.zero, text: line))
         .toList();

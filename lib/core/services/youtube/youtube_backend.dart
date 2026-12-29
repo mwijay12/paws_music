@@ -156,6 +156,7 @@ class YouTubeBackend {
   final Map<String, Future<List<YtmPlaylistInfo>>> _inflightPlaylists = {};
   final Map<String, _TtlEntry<YtmHomeFeedPage>> _homePageCache = {};
   final Map<String, _TtlEntry<YtmRadioFeedPage>> _radioPageCache = {};
+  final Map<String, _TtlEntry<YtmSearchResult>> _searchResultCache = {};
   final Map<String, Map<String, String>> _playlistSetVideoIds = {};
   final Map<String, _PlaylistStampCacheEntry> _playlistStampCache = {};
   final Set<String> _editablePlaylistIds = {};
@@ -206,6 +207,7 @@ class YouTubeBackend {
     _playlistsCache.removeWhere((_, e) => !e.isValid);
     _homePageCache.removeWhere((_, e) => !e.isValid);
     _radioPageCache.removeWhere((_, e) => !e.isValid);
+    _searchResultCache.removeWhere((_, e) => !e.isValid);
     _musicService.sweepExpiredCaches();
   }
 
@@ -246,11 +248,27 @@ class YouTubeBackend {
     }
   }
 
+  YouTubeAccountSession _preferFresherCookies(
+    YouTubeAccountSession incoming,
+    YouTubeAccountSession? current,
+  ) {
+    if (current == null || !current.isValid) return incoming;
+    final sameIdentity = incoming.authUser == current.authUser &&
+        (incoming.pageId ?? '') == (current.pageId ?? '');
+    if (!sameIdentity || incoming.cookie == current.cookie) return incoming;
+    final merged = YouTubeAuthService.parseCookieMap(incoming.cookie)
+      ..addAll(YouTubeAuthService.parseCookieMap(current.cookie));
+    final serialized =
+        merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
+    return incoming.copyWith(cookie: serialized);
+  }
+
   Future<YouTubeAccountSession?> _resolveActiveSession(
     YouTubeAccountSession? explicitSession,
   ) async {
     if (explicitSession != null) {
-      return explicitSession.isValid ? explicitSession : null;
+      if (!explicitSession.isValid) return null;
+      return _preferFresherCookies(explicitSession, _activeSession);
     }
     if (_sessionLoaded) {
       return (_activeSession != null && _activeSession!.isValid)
@@ -303,11 +321,24 @@ class YouTubeBackend {
   }
 
   Future<void> _handleSessionUpdated(YouTubeAccountSession updated) async {
-    _activeSession = updated;
+    final merged = _activeSession != null &&
+            _activeSession!.isValid &&
+            _activeSession!.authUser == updated.authUser &&
+            (_activeSession!.pageId ?? '') == (updated.pageId ?? '') &&
+            _activeSession!.cookie != updated.cookie
+        ? updated.copyWith(
+            cookie: (YouTubeAuthService.parseCookieMap(_activeSession!.cookie)
+                  ..addAll(YouTubeAuthService.parseCookieMap(updated.cookie)))
+                .entries
+                .map((e) => '${e.key}=${e.value}')
+                .join('; '),
+          )
+        : updated;
+    _activeSession = merged;
     _sessionLoaded = true;
-    await _authService.saveSession(updated);
+    await _authService.saveSession(merged);
     if (!_sessionUpdatedController.isClosed) {
-      _sessionUpdatedController.add(updated);
+      _sessionUpdatedController.add(merged);
     }
   }
 
@@ -421,13 +452,32 @@ class YouTubeBackend {
   Future<YouTubeAccountSession?> rotateCookies({
     YouTubeAccountSession? session,
     bool force = false,
+    bool allowLogoutOn401 = true,
   }) async {
     final activeSession = await _resolveActiveSession(session);
     if (activeSession == null || !activeSession.isValid) return null;
     await _ensureOnline();
-    return _runInnerTube(
-      () => _innerTubeService.rotateCookies(activeSession, force: force),
-    );
+    if (allowLogoutOn401) {
+      return _runInnerTube(
+        () => _innerTubeService.rotateCookies(activeSession, force: force),
+      );
+    }
+    try {
+      final rotated =
+          await _innerTubeService.rotateCookies(activeSession, force: force);
+      if (rotated != null && rotated.cookie != activeSession.cookie) {
+        return rotated;
+      }
+      return rotated ??
+          await _innerTubeService.refreshCookiesFromOrigin(activeSession);
+    } on YouTubeInnerTubeException catch (e) {
+      if (e.isAuthExpired) {
+        return _innerTubeService.refreshCookiesFromOrigin(activeSession);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<YtmAccountProfile?> getAccountInfo(YouTubeAccountSession session) =>
@@ -474,9 +524,8 @@ class YouTubeBackend {
     final future = () async {
       try {
         await _ensureOnline();
-        final isPremium = await _runInnerTube(
-          () => _innerTubeService.checkIsPremium(activeSession),
-        );
+        final isPremium =
+            await _innerTubeService.checkIsPremium(activeSession);
         if (_sessionEpoch == epoch) {
           _cachedIsPremium = isPremium;
           _cachedIsPremiumEpoch = epoch;
@@ -487,8 +536,8 @@ class YouTubeBackend {
           }
         }
         return isPremium;
-      } on YouTubeInnerTubeException catch (e) {
-        if (!e.isAuthExpired && _sessionEpoch == epoch) {
+      } on YouTubeInnerTubeException {
+        if (_sessionEpoch == epoch) {
           _premiumErrorBackoffUntil = _nowFn().add(premiumErrorRetryBackoff);
           _premiumErrorEpoch = epoch;
         }
@@ -2025,11 +2074,17 @@ class YouTubeBackend {
     String query, {
     int limit = 20,
     bool forceRefresh = false,
+    String? hl,
+    String? gl,
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
 
-    final key = 'search_${trimmed.toLowerCase()}_$limit';
+    final locale = YouTubeMusicService.resolveLocale(
+      hlOverride: hl,
+      glOverride: gl,
+    );
+    final key = 'search_${trimmed.toLowerCase()}_${locale.hl}_${locale.gl}_$limit';
     if (!forceRefresh) {
       final cached = _getBoundedTtl(_songListCache, key);
       if (cached != null) return cached;
@@ -2044,6 +2099,8 @@ class YouTubeBackend {
           songs = await _innerTubeService.searchPublicSongs(
             trimmed,
             limit: limit,
+            hl: locale.hl,
+            gl: locale.gl,
           );
         } catch (_) {
           // Fall back to youtube_explode_dart web search if public InnerTube fails.
@@ -2062,6 +2119,93 @@ class YouTubeBackend {
       },
       forceRefresh: forceRefresh,
     );
+  }
+
+  /// Performs a primary unified YouTube Music search returning Top Result,
+  /// Songs, Artists, Albums, and Playlists with short TTL caching.
+  Future<YtmSearchResult> searchYouTubeMusic(
+    String query, {
+    YouTubeAccountSession? session,
+    String? filter,
+    String? hl,
+    String? gl,
+    int limit = 25,
+    bool forceRefresh = false,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const YtmSearchResult();
+
+    final activeSession = (session != null && session.isValid)
+        ? _preferFresherCookies(session, _activeSession)
+        : null;
+    final locale = YouTubeMusicService.resolveLocale(
+      hlOverride: hl,
+      glOverride: gl,
+    );
+    final normalizedFilter = (filter ?? 'all').trim().toLowerCase();
+    final scope = activeSession != null ? 'auth' : 'anon';
+    final key =
+        'unified_${scope}_${normalizedFilter}_${locale.hl}_${locale.gl}_${trimmed.toLowerCase()}_$limit';
+
+    if (!forceRefresh) {
+      final cached = _getBoundedTtl(_searchResultCache, key);
+      if (cached != null) return cached;
+    }
+
+    await _ensureOnline();
+
+    YtmSearchResult result;
+    try {
+      result = await _innerTubeService.searchUnified(
+        trimmed,
+        session: activeSession,
+        filter: normalizedFilter,
+        hl: locale.hl,
+        gl: locale.gl,
+        limit: limit,
+      );
+    } on YouTubeInnerTubeException catch (e) {
+      if (e.isAuthExpired) {
+        await _handleAuthExpired(e);
+        result = await _innerTubeService.searchUnified(
+          trimmed,
+          session: null,
+          filter: normalizedFilter,
+          hl: locale.hl,
+          gl: locale.gl,
+          limit: limit,
+        );
+      } else {
+        result = const YtmSearchResult();
+      }
+    } catch (_) {
+      result = const YtmSearchResult();
+    }
+
+    if (result.isEmpty &&
+        (normalizedFilter == 'all' || normalizedFilter == 'songs')) {
+      final fallbackSongs = await searchTracks(
+        trimmed,
+        limit: limit,
+        forceRefresh: forceRefresh,
+        hl: locale.hl,
+        gl: locale.gl,
+      );
+      if (fallbackSongs.isNotEmpty) {
+        result = YtmSearchResult(songs: fallbackSongs);
+      }
+    }
+
+    if (result.isNotEmpty) {
+      _putBoundedTtl(
+        _searchResultCache,
+        key,
+        result,
+        _feedTtl,
+        _maxSongListCacheEntries,
+      );
+    }
+    return result;
   }
 
   Future<List<Song>> getRelatedTracks(

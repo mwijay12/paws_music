@@ -276,7 +276,7 @@ void main() {
         expect(find.byType(TextField), findsOneWidget);
         expect(find.text('All'), findsOneWidget);
         expect(find.text('Songs'), findsOneWidget);
-        expect(find.text('YouTube Music'), findsOneWidget);
+        expect(find.text('YouTube Music'), findsNothing);
         expect(find.text('Artists'), findsOneWidget);
         expect(find.text('Albums'), findsOneWidget);
         expect(find.text('Browse Genres'), findsOneWidget);
@@ -327,10 +327,6 @@ void main() {
         await tester.tap(find.text('Albums'));
         await tester.pumpAndSettle();
         expect(find.text('OutRun'), findsOneWidget);
-
-        // Filter to YouTube Music (guarded so no network call in FLUTTER_TEST)
-        await tester.tap(find.text('YouTube Music'));
-        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
         // Clear search -> Recent Searches chip appears

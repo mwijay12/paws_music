@@ -44,6 +44,7 @@ class YouTubeLoginActivity : Activity() {
         private const val TAG = "YouTubeLogin"
         private const val YTM_ORIGIN = "https://music.youtube.com"
         private const val YOUTUBE_ORIGIN = "https://youtube.com"
+        private const val ACCOUNTS_YOUTUBE_ORIGIN = "https://accounts.youtube.com"
         private const val LOGIN_URL =
             "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=false&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=en"
         private val ALLOWED_HOSTS = setOf(
@@ -383,8 +384,11 @@ class YouTubeLoginActivity : Activity() {
         } catch (_: Exception) {
         }
         val cookie = mergeCookieHeaders(
-            cookieManager.getCookie(YTM_ORIGIN),
-            cookieManager.getCookie(YOUTUBE_ORIGIN)
+            mergeCookieHeaders(
+                cookieManager.getCookie(YTM_ORIGIN),
+                cookieManager.getCookie(YOUTUBE_ORIGIN)
+            ),
+            cookieManager.getCookie(ACCOUNTS_YOUTUBE_ORIGIN)
         )
         val hasSapisid = hasRequiredAuthCookies(cookie)
         Log.i(TAG, "PAGE host=$host onYtm=$onYtm hasSapisid=$hasSapisid")

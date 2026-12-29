@@ -128,7 +128,32 @@ class YtmHomeChip {
       );
 }
 
-enum YtmHomeItemType { song, playlist, album }
+enum YtmHomeItemType { song, playlist, album, artist }
+
+class YtmSearchResult {
+  const YtmSearchResult({
+    this.topResult,
+    this.songs = const [],
+    this.artists = const [],
+    this.albums = const [],
+    this.playlists = const [],
+  });
+
+  final YtmHomeItem? topResult;
+  final List<Song> songs;
+  final List<YtmHomeItem> artists;
+  final List<YtmHomeItem> albums;
+  final List<YtmHomeItem> playlists;
+
+  bool get isEmpty =>
+      topResult == null &&
+      songs.isEmpty &&
+      artists.isEmpty &&
+      albums.isEmpty &&
+      playlists.isEmpty;
+
+  bool get isNotEmpty => !isEmpty;
+}
 
 class YtmHomeItem {
   const YtmHomeItem({
@@ -242,6 +267,8 @@ class YouTubeInnerTubeService {
   static const String youtubeWebOrigin = 'https://www.youtube.com';
   static const String webBrowseUrl =
       'https://www.youtube.com/youtubei/v1/browse?prettyPrint=false';
+  static const String webAccountsListUrl =
+      'https://www.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false';
   static const String webClientVersion = '2.20260707.00.00';
   static const String fallbackClientVersion = '1.20261006.10.00';
   static const Duration clientConfigCacheTtl = Duration(hours: 24);
@@ -434,30 +461,34 @@ class YouTubeInnerTubeService {
   }
 
   /// Checks whether an authenticated InnerTube response indicates the session
-  /// has been logged out (`responseContext.serviceTrackingParams` contains
-  /// `{"key": "logged_in", "value": "0"}`).
+  /// has been logged out (`responseContext.serviceTrackingParams` reports
+  /// `logged_in=0` without any conflicting `logged_in=1`).
   static bool isLoggedOutResponseContext(Map<String, dynamic> root) {
     final ctx = root['responseContext'];
     if (ctx is! Map<String, dynamic>) return false;
     final stp = ctx['serviceTrackingParams'];
     if (stp is! List) return false;
+    var sawLoggedOut = false;
+    var sawLoggedIn = false;
     for (final entry in stp) {
       if (entry is! Map<String, dynamic>) continue;
-      if (entry['key'] == 'logged_in' && '${entry['value']}' == '0') {
-        return true;
+      if (entry['key'] == 'logged_in') {
+        final v = '${entry['value']}';
+        if (v == '1') sawLoggedIn = true;
+        if (v == '0') sawLoggedOut = true;
       }
       final params = entry['params'];
       if (params is List) {
         for (final p in params) {
-          if (p is Map<String, dynamic> &&
-              p['key'] == 'logged_in' &&
-              '${p['value']}' == '0') {
-            return true;
+          if (p is Map<String, dynamic> && p['key'] == 'logged_in') {
+            final v = '${p['value']}';
+            if (v == '1') sawLoggedIn = true;
+            if (v == '0') sawLoggedOut = true;
           }
         }
       }
     }
-    return false;
+    return sawLoggedOut && !sawLoggedIn;
   }
 
   static bool _isPermissionDeniedBody(List<int> bodyBytes) {
@@ -569,6 +600,57 @@ class YouTubeInnerTubeService {
     return null;
   }
 
+  /// Lightweight cookie refresh against `music.youtube.com` (`/sw.js_data`,
+  /// falling back to `/`) to pick up refreshed `Set-Cookie` headers without
+  /// triggering sign-out on errors.
+  Future<YouTubeAccountSession?> refreshCookiesFromOrigin(
+    YouTubeAccountSession session,
+  ) async {
+    final effectiveAuthUser =
+        session.authUser.trim().isNotEmpty ? session.authUser.trim() : '0';
+    final headers = <String, String>{
+      'Cookie': session.cookie,
+      'User-Agent': _publicUserAgent,
+      'Origin': _ytmHomeUrl,
+      'Referer': '$_ytmHomeUrl/',
+      'X-Goog-AuthUser': effectiveAuthUser,
+    };
+
+    for (final url in const [
+      '$_ytmHomeUrl/sw.js_data',
+      '$_ytmHomeUrl/',
+    ]) {
+      try {
+        final response = await _client
+            .get(Uri.parse(url), headers: headers)
+            .timeout(const Duration(seconds: 10));
+        final updated = await _mergeAndNotifyResponseCookies(session, response);
+        if (updated != null && updated.cookie != session.cookie) {
+          return updated;
+        }
+      } catch (_) {
+        // Best-effort refresh; never sign out on transient errors.
+      }
+    }
+    return null;
+  }
+
+  /// Attempts silent cookie recovery via `RotateCookies` (forced) followed by
+  /// origin cookie refresh. Never throws `isAuthExpired`.
+  Future<YouTubeAccountSession?> attemptSilentSessionRecovery(
+    YouTubeAccountSession session,
+  ) async {
+    try {
+      final rotated = await rotateCookies(session, force: true);
+      if (rotated != null && rotated.cookie != session.cookie) {
+        return rotated;
+      }
+    } catch (_) {
+      // Swallow 401/network errors during silent recovery and try origin GET.
+    }
+    return refreshCookiesFromOrigin(session);
+  }
+
   Map<String, dynamic> _buildContext(
     YouTubeAccountSession session, {
     required String clientVersion,
@@ -598,6 +680,8 @@ class YouTubeInnerTubeService {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
   static const String _songsSearchParams = 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV';
+  static const String _albumsSearchParams = 'EgWKAQIYAWoMEAMQBBAJEAoQBRAV';
+  static const String _artistsSearchParams = 'EgWKAQIgAWoMEAMQBBAJEAoQBRAV';
 
   Uri _buildEndpointUri(
     String endpoint, {
@@ -678,6 +762,8 @@ class YouTubeInnerTubeService {
     int limit = 20,
     String? visitorData,
     bool allowBroadFallback = true,
+    String hl = 'en',
+    String gl = 'US',
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty || limit <= 0) return const [];
@@ -689,6 +775,8 @@ class YouTubeInnerTubeService {
         'params': _songsSearchParams,
       },
       visitorData: visitorData,
+      hl: hl,
+      gl: gl,
     );
     var songs = parseSongsFromBrowse(
       filtered,
@@ -699,6 +787,8 @@ class YouTubeInnerTubeService {
         'search',
         {'query': trimmed},
         visitorData: visitorData,
+        hl: hl,
+        gl: gl,
       );
       songs = parseSongsFromBrowse(
         broad,
@@ -709,6 +799,105 @@ class YouTubeInnerTubeService {
     return songs.sublist(0, limit);
   }
 
+  /// Performs a unified YouTube Music search returning Top Result, Songs,
+  /// Artists, Albums, and Playlists in one call.
+  ///
+  /// [filter] may be `'songs'`, `'artists'`, `'albums'`, or `null`/`'all'`.
+  Future<YtmSearchResult> searchUnified(
+    String query, {
+    YouTubeAccountSession? session,
+    String? filter,
+    String? params,
+    String hl = 'en',
+    String gl = 'US',
+    int limit = 25,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty || limit <= 0) return const YtmSearchResult();
+
+    final normalizedFilter = filter?.trim().toLowerCase();
+    final effectiveParams = params ??
+        switch (normalizedFilter) {
+          'songs' => _songsSearchParams,
+          'albums' => _albumsSearchParams,
+          'artists' => _artistsSearchParams,
+          _ => null,
+        };
+    final body = <String, dynamic>{
+      'query': trimmed,
+      if (effectiveParams != null && effectiveParams.isNotEmpty)
+        'params': effectiveParams,
+    };
+
+    Future<Map<String, dynamic>> execute(YouTubeAccountSession? s) {
+      if (s != null && s.isValid) {
+        return _post('search', body, s, hl: hl, gl: gl);
+      }
+      return _postPublic('search', body, hl: hl, gl: gl);
+    }
+
+    Map<String, dynamic> response;
+    if (session != null && session.isValid) {
+      try {
+        response = await execute(session);
+      } on YouTubeInnerTubeException catch (e) {
+        if (e.isAuthExpired) rethrow;
+        response = await execute(null);
+      } catch (_) {
+        response = await execute(null);
+      }
+    } else {
+      response = await execute(null);
+    }
+
+    var parsed = parseUnifiedSearchResults(
+      response,
+      filter: normalizedFilter,
+      limit: limit,
+    );
+
+    if ((normalizedFilter == null || normalizedFilter == 'all') &&
+        parsed.songs.length < 6) {
+      try {
+        final songsOnlyBody = <String, dynamic>{
+          'query': trimmed,
+          'params': _songsSearchParams,
+        };
+        final songsJson = await _postPublic(
+          'search',
+          songsOnlyBody,
+          hl: hl,
+          gl: gl,
+        );
+        final extraSongs = parseSongsFromBrowse(
+          songsJson,
+          defaultAlbum: 'YouTube Music',
+        );
+        if (extraSongs.isNotEmpty) {
+          final seenIds = parsed.songs.map((s) => s.id).toSet();
+          final merged = List<Song>.from(parsed.songs);
+          for (final song in extraSongs) {
+            if (seenIds.add(song.id)) {
+              merged.add(song);
+              if (merged.length >= limit) break;
+            }
+          }
+          parsed = YtmSearchResult(
+            topResult: parsed.topResult,
+            songs: List<Song>.unmodifiable(merged),
+            artists: parsed.artists,
+            albums: parsed.albums,
+            playlists: parsed.playlists,
+          );
+        }
+      } catch (_) {
+        // Keep primary unified search results when supplemental song query fails.
+      }
+    }
+
+    return parsed;
+  }
+
   Future<Map<String, dynamic>> _post(
     String endpoint,
     Map<String, dynamic> body,
@@ -717,6 +906,8 @@ class YouTubeInnerTubeService {
     String gl = 'US',
     String? visitorDataOverride,
     Map<String, String>? queryParams,
+    bool allowAuthRecovery = true,
+    bool omitPageId = false,
   }) async {
     final cooldownUntil = _signedInCooldownUntil;
     if (cooldownUntil != null && _nowFn().isBefore(cooldownUntil)) {
@@ -738,7 +929,10 @@ class YouTubeInnerTubeService {
             effectiveVisitor != session.visitorData)
         ? session.copyWith(visitorData: effectiveVisitor)
         : session;
-    final headers = YouTubeAuthService.buildAuthHeaders(effectiveSession);
+    final headers = YouTubeAuthService.buildAuthHeaders(
+      effectiveSession,
+      omitPageId: omitPageId,
+    );
     headers['Accept-Language'] =
         hl == 'vi' ? 'vi-VN,vi;q=0.9,en;q=0.8' : 'en-US,en;q=0.9';
     final payload = {
@@ -760,6 +954,23 @@ class YouTubeInnerTubeService {
           .timeout(const Duration(seconds: 20));
 
       if (response.statusCode == 401) {
+        if (allowAuthRecovery) {
+          final recovered =
+              await attemptSilentSessionRecovery(effectiveSession);
+          if (recovered != null && recovered.cookie != effectiveSession.cookie) {
+            return _post(
+              endpoint,
+              body,
+              recovered,
+              hl: hl,
+              gl: gl,
+              visitorDataOverride: visitorDataOverride,
+              queryParams: queryParams,
+              allowAuthRecovery: false,
+              omitPageId: omitPageId,
+            );
+          }
+        }
         throw const YouTubeInnerTubeException(
           'YouTube Music session expired or unauthorized (401). Please sign in again.',
           statusCode: 401,
@@ -821,6 +1032,23 @@ class YouTubeInnerTubeService {
       }
 
       if (isLoggedOutResponseContext(decoded)) {
+        if (allowAuthRecovery) {
+          final recovered =
+              await attemptSilentSessionRecovery(effectiveSession);
+          if (recovered != null && recovered.cookie != effectiveSession.cookie) {
+            return _post(
+              endpoint,
+              body,
+              recovered,
+              hl: hl,
+              gl: gl,
+              visitorDataOverride: visitorDataOverride,
+              queryParams: queryParams,
+              allowAuthRecovery: false,
+              omitPageId: omitPageId,
+            );
+          }
+        }
         throw YouTubeInnerTubeException(
           'YouTube Music session is no longer logged in (logged_in=0). Please sign in again.',
           statusCode: response.statusCode,
@@ -1488,8 +1716,234 @@ class YouTubeInnerTubeService {
   Future<List<YtmAccountChannel>> getAccountChannels(
     YouTubeAccountSession session,
   ) async {
-    final json = await _post('account/accounts_list', {}, session);
-    return parseAccountChannels(json);
+    final primaryJson = await _post(
+      'account/accounts_list',
+      {},
+      session,
+      omitPageId: true,
+    );
+    var channels = parseAccountChannels(primaryJson);
+
+    // Always complement with www.youtube.com WEB endpoint because music.youtube.com
+    // may omit sibling Brand Channels on the same Gmail account.
+    try {
+      final effectiveVisitor = session.visitorData.trim();
+      final headers = YouTubeAuthService.buildAuthHeaders(
+        session,
+        origin: youtubeWebOrigin,
+        omitPageId: true,
+      );
+      headers['Accept-Language'] = 'en-US,en;q=0.9';
+      headers['User-Agent'] = _publicUserAgent;
+      headers['X-Youtube-Client-Name'] = '1';
+      headers['X-Youtube-Client-Version'] = webClientVersion;
+
+      final payload = <String, dynamic>{
+        'context': {
+          'client': {
+            'clientName': 'WEB',
+            'clientVersion': webClientVersion,
+            'hl': 'en',
+            'gl': 'US',
+            if (effectiveVisitor.isNotEmpty) 'visitorData': effectiveVisitor,
+          },
+          'user': {
+            'lockedSafetyMode': false,
+          },
+        },
+      };
+
+      final response = await _client
+          .post(
+            Uri.parse(webAccountsListUrl),
+            headers: headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is Map<String, dynamic> &&
+            !isLoggedOutResponseContext(decoded)) {
+          await _mergeAndNotifyResponseCookies(session, response);
+          final webChannels = parseAccountChannels(decoded);
+          if (webChannels.isNotEmpty) {
+            channels = _mergeAccountChannels(
+              channels,
+              webChannels,
+              activeSession: session,
+            );
+          }
+        }
+      }
+    } catch (_) {
+      // Fallback failure must never discard primary channels or log out.
+    }
+
+    return _reconcileActiveChannel(channels, session);
+  }
+
+  static bool _channelMatchesSession(
+    YtmAccountChannel ch,
+    YouTubeAccountSession session,
+  ) {
+    final activePageId = session.pageId?.trim() ?? '';
+    final activeHandle = session.accountHandle?.trim().toLowerCase() ?? '';
+    final activeName = session.accountName?.trim().toLowerCase() ?? '';
+    final activeDataSyncId = session.dataSyncId.trim();
+
+    if (activePageId.isNotEmpty) {
+      if (ch.pageId?.trim() == activePageId) return true;
+      return false;
+    }
+
+    if (activeHandle.isNotEmpty &&
+        (ch.handle?.trim().toLowerCase() ?? '') == activeHandle) {
+      return true;
+    }
+    if (activeName.isNotEmpty &&
+        ch.name.trim().toLowerCase() == activeName) {
+      return true;
+    }
+    if (activeDataSyncId.isNotEmpty &&
+        ch.dataSyncId?.trim() == activeDataSyncId &&
+        (ch.pageId?.trim().isEmpty ?? true)) {
+      return true;
+    }
+    return false;
+  }
+
+  static List<YtmAccountChannel> _reconcileActiveChannel(
+    List<YtmAccountChannel> channels,
+    YouTubeAccountSession session,
+  ) {
+    if (channels.isEmpty) {
+      final sessionName = session.accountName?.trim() ?? '';
+      if (sessionName.isNotEmpty) {
+        return List<YtmAccountChannel>.unmodifiable([
+          YtmAccountChannel(
+            name: sessionName,
+            handle: session.accountHandle,
+            avatarUrl: session.avatarUrl,
+            pageId: session.pageId,
+            dataSyncId:
+                session.dataSyncId.isNotEmpty ? session.dataSyncId : null,
+            isSelected: true,
+          ),
+        ]);
+      }
+      return channels;
+    }
+
+    final hasAnyMatch =
+        channels.any((ch) => _channelMatchesSession(ch, session));
+    if (hasAnyMatch) {
+      return List<YtmAccountChannel>.unmodifiable(
+        channels.map(
+          (ch) => YtmAccountChannel(
+            name: ch.name,
+            handle: ch.handle,
+            avatarUrl: ch.avatarUrl,
+            pageId: ch.pageId,
+            dataSyncId: ch.dataSyncId,
+            isSelected: _channelMatchesSession(ch, session),
+          ),
+        ),
+      );
+    }
+
+    // Never prepend a synthetic channel from cached session name when the
+    // server returned real channels (renamed channels would appear twice).
+    if (channels.any((ch) => ch.isSelected)) {
+      return List<YtmAccountChannel>.unmodifiable(channels);
+    }
+
+    final activePageId = session.pageId?.trim() ?? '';
+    if (activePageId.isEmpty) {
+      var markedPersonal = false;
+      return List<YtmAccountChannel>.unmodifiable(
+        channels.map((ch) {
+          final isPersonal = ch.pageId?.trim().isEmpty ?? true;
+          final shouldSelect = isPersonal && !markedPersonal;
+          if (shouldSelect) markedPersonal = true;
+          return YtmAccountChannel(
+            name: ch.name,
+            handle: ch.handle,
+            avatarUrl: ch.avatarUrl,
+            pageId: ch.pageId,
+            dataSyncId: ch.dataSyncId,
+            isSelected: shouldSelect,
+          );
+        }),
+      );
+    }
+
+    return List<YtmAccountChannel>.unmodifiable(channels);
+  }
+
+  static List<YtmAccountChannel> _mergeAccountChannels(
+    List<YtmAccountChannel> primary,
+    List<YtmAccountChannel> secondary, {
+    YouTubeAccountSession? activeSession,
+  }) {
+    final merged = <YtmAccountChannel>[];
+
+    bool isSameChannel(YtmAccountChannel a, YtmAccountChannel b) {
+      final pidA = a.pageId?.trim() ?? '';
+      final pidB = b.pageId?.trim() ?? '';
+      if (pidA.isNotEmpty || pidB.isNotEmpty) {
+        return pidA.isNotEmpty && pidA == pidB;
+      }
+
+      // Both are personal channels (empty pageId).
+      final syncA = a.dataSyncId?.trim() ?? '';
+      final syncB = b.dataSyncId?.trim() ?? '';
+      if (syncA.isNotEmpty && syncB.isNotEmpty && syncA == syncB) {
+        return true;
+      }
+
+      final handleA = a.handle?.trim().toLowerCase() ?? '';
+      final handleB = b.handle?.trim().toLowerCase() ?? '';
+      if (handleA.isNotEmpty && handleB.isNotEmpty && handleA == handleB) {
+        return true;
+      }
+
+      final nameA = a.name.trim().toLowerCase();
+      final nameB = b.name.trim().toLowerCase();
+      if (nameA.isNotEmpty && nameA == nameB) {
+        return handleA.isEmpty || handleB.isEmpty || handleA == handleB;
+      }
+      return false;
+    }
+
+    void addOrMerge(YtmAccountChannel ch) {
+      final idx = merged.indexWhere((existing) => isSameChannel(existing, ch));
+      if (idx < 0) {
+        merged.add(ch);
+      } else {
+        final existing = merged[idx];
+        merged[idx] = YtmAccountChannel(
+          name: existing.name.isNotEmpty ? existing.name : ch.name,
+          handle: (existing.handle?.isNotEmpty == true)
+              ? existing.handle
+              : ch.handle,
+          avatarUrl: (existing.avatarUrl?.isNotEmpty == true)
+              ? existing.avatarUrl
+              : ch.avatarUrl,
+          pageId: existing.pageId ?? ch.pageId,
+          dataSyncId: existing.dataSyncId ?? ch.dataSyncId,
+          isSelected: existing.isSelected || ch.isSelected,
+        );
+      }
+    }
+
+    for (final ch in primary) {
+      addOrMerge(ch);
+    }
+    for (final ch in secondary) {
+      addOrMerge(ch);
+    }
+    return List<YtmAccountChannel>.unmodifiable(merged);
   }
 
   Future<YtmServerQueue?> getServerQueue(
@@ -2370,9 +2824,14 @@ class YouTubeInnerTubeService {
   static List<YtmAccountChannel> parseAccountChannels(
     Map<String, dynamic> root,
   ) {
-    final channels = <YtmAccountChannel>[];
-    final items = _findAllByKey(root, 'accountItemRenderer');
-    for (final raw in items) {
+    final rawItems = <dynamic>[
+      ..._findAllByKey(root, 'accountItem'),
+      ..._findAllByKey(root, 'accountItemRenderer'),
+      ..._findAllByKey(root, 'brandAccountItem'),
+    ];
+    final byKey = <String, YtmAccountChannel>{};
+
+    for (final raw in rawItems) {
       if (raw is! Map<String, dynamic>) continue;
       if (raw['isDisabled'] == true) continue;
 
@@ -2394,6 +2853,8 @@ class YouTubeInnerTubeService {
 
       final supportedTokens = raw['serviceEndpoint']
               ?['selectActiveIdentityEndpoint']?['supportedTokens'] ??
+          raw['navigationEndpoint']?['selectActiveIdentityEndpoint']
+              ?['supportedTokens'] ??
           _findFirstByKey(raw, 'supportedTokens');
       if (supportedTokens is List) {
         for (final token in supportedTokens) {
@@ -2412,6 +2873,11 @@ class YouTubeInnerTubeService {
                 ?.trim();
             if (dsid != null && dsid.isNotEmpty) dataSyncId = dsid;
           }
+          final gaiaToken = token['gaiaDelegationToken'];
+          if (pageId == null && gaiaToken is Map<String, dynamic>) {
+            final pid = (gaiaToken['pageId'] as String?)?.trim();
+            if (pid != null && pid.isNotEmpty) pageId = pid;
+          }
         }
       }
 
@@ -2427,18 +2893,301 @@ class YouTubeInnerTubeService {
         }
       }
 
-      channels.add(
-        YtmAccountChannel(
+      // Derive Brand Account pageId from "pageId||userId" dataSyncId when not
+      // explicitly provided; personal accounts end with "||" and stay null.
+      if (pageId == null && dataSyncId != null) {
+        final sepIdx = dataSyncId.indexOf('||');
+        if (sepIdx > 0) {
+          final left = dataSyncId.substring(0, sepIdx).trim();
+          final right = dataSyncId.substring(sepIdx + 2).trim();
+          if (left.isNotEmpty && right.isNotEmpty) {
+            pageId = left;
+          }
+        }
+      }
+
+      final dedupeKey = (pageId != null && pageId.isNotEmpty)
+          ? 'pid:$pageId'
+          : 'nh:${resolvedName.toLowerCase()}|${handle?.toLowerCase() ?? ''}';
+
+      final existing = byKey[dedupeKey];
+      if (existing == null) {
+        byKey[dedupeKey] = YtmAccountChannel(
           name: resolvedName,
           handle: handle,
           avatarUrl: avatarUrl,
           pageId: pageId,
           dataSyncId: dataSyncId,
           isSelected: isSelected,
-        ),
-      );
+        );
+      } else {
+        byKey[dedupeKey] = YtmAccountChannel(
+          name: existing.name.isNotEmpty ? existing.name : resolvedName,
+          handle: (existing.handle?.isNotEmpty == true)
+              ? existing.handle
+              : handle,
+          avatarUrl: (existing.avatarUrl?.isNotEmpty == true)
+              ? existing.avatarUrl
+              : avatarUrl,
+          pageId: existing.pageId ?? pageId,
+          dataSyncId: existing.dataSyncId ?? dataSyncId,
+          isSelected: existing.isSelected || isSelected,
+        );
+      }
     }
-    return List<YtmAccountChannel>.unmodifiable(channels);
+    return List<YtmAccountChannel>.unmodifiable(byKey.values);
+  }
+
+  /// Parses a YouTube Music `/search` response into structured [YtmSearchResult]
+  /// sections (`topResult`, `songs`, `artists`, `albums`, `playlists`).
+  static YtmSearchResult parseUnifiedSearchResults(
+    Map<String, dynamic> root, {
+    String? filter,
+    int limit = 25,
+  }) {
+    final normalizedFilter = filter?.trim().toLowerCase();
+    YtmHomeItem? topResult;
+    final songs = <Song>[];
+    final artists = <YtmHomeItem>[];
+    final albums = <YtmHomeItem>[];
+    final playlists = <YtmHomeItem>[];
+    final seenSongIds = <String>{};
+    final seenArtistKeys = <String>{};
+    final seenAlbumKeys = <String>{};
+    final seenPlaylistKeys = <String>{};
+
+    // 1. Parse musicCardShelfRenderer as Top Result when unfiltered.
+    if (normalizedFilter == null || normalizedFilter == 'all') {
+      final cardShelf = _findFirstByKey(root, 'musicCardShelfRenderer');
+      if (cardShelf is Map<String, dynamic>) {
+        final title = _extractRunsText(cardShelf['title']);
+        final subtitle = _extractRunsText(cardShelf['subtitle']);
+        final thumbUrl = _extractThumbnailUrl(cardShelf['thumbnail']);
+        final onTap = cardShelf['title']?['runs'] is List &&
+                (cardShelf['title']['runs'] as List).isNotEmpty
+            ? (cardShelf['title']['runs'] as List).first['navigationEndpoint']
+            : cardShelf['onTap'];
+        final watchVideoId = (onTap?['watchEndpoint']?['videoId'] as String?)?.trim();
+        final browseId = (onTap?['browseEndpoint']?['browseId'] as String?)?.trim();
+        final pageType = (onTap?['browseEndpoint']?['browseEndpointContextSupportedConfigs']
+                    ?['browseEndpointContextMusicConfig']?['pageType']
+                as String?)
+            ?.toUpperCase();
+
+        if (title.isNotEmpty) {
+          if (watchVideoId != null && watchVideoId.isNotEmpty) {
+            final cleanSubtitle = subtitle.isNotEmpty ? subtitle : 'YouTube Music';
+            final parts = cleanSubtitle.split('•').map((e) => e.trim()).toList();
+            final artistName = parts.firstWhere(
+              (p) =>
+                  p.isNotEmpty &&
+                  !_looksLikeMetadataBadge(p) &&
+                  parseDurationMs(p) == 0,
+              orElse: () => 'YouTube Music',
+            );
+            final durationMs = parts
+                .map(parseDurationMs)
+                .firstWhere((d) => d > 0, orElse: () => 0);
+            final song = _buildYtmSong(
+              videoId: watchVideoId,
+              title: title,
+              artist: artistName,
+              album: 'YouTube Music',
+              durationMs: durationMs,
+              artworkUrl: thumbUrl,
+            );
+            topResult = YtmHomeItem(
+              id: watchVideoId,
+              title: title,
+              subtitle: subtitle,
+              thumbnailUrl: thumbUrl,
+              type: YtmHomeItemType.song,
+              song: song,
+            );
+          } else if (browseId != null && browseId.isNotEmpty) {
+            final isArtist = browseId.startsWith('UC') ||
+                (pageType?.contains('ARTIST') ?? false);
+            final isAlbum = browseId.startsWith('MPRE') ||
+                (pageType?.contains('ALBUM') ?? false);
+            final type = isArtist
+                ? YtmHomeItemType.artist
+                : isAlbum
+                    ? YtmHomeItemType.album
+                    : YtmHomeItemType.playlist;
+            topResult = YtmHomeItem(
+              id: browseId,
+              title: title,
+              subtitle: subtitle,
+              thumbnailUrl: thumbUrl,
+              type: type,
+              browseId: browseId,
+              playlist: (type == YtmHomeItemType.album ||
+                      type == YtmHomeItemType.playlist)
+                  ? YtmPlaylistInfo(
+                      id: normalizeRawPlaylistId(browseId),
+                      browseId: browseId,
+                      title: title,
+                      subtitle: subtitle,
+                      thumbnailUrl: thumbUrl,
+                    )
+                  : null,
+            );
+          }
+        }
+      }
+    }
+
+    // 2. Parse songs embedded inside musicCardShelfRenderer using the Top Result
+    // artist as fallback when YouTube omits the artist run on card items.
+    final cardShelfNode = _findFirstByKey(root, 'musicCardShelfRenderer');
+    final cardShelfArtist = (topResult?.type == YtmHomeItemType.artist &&
+            topResult!.title.trim().isNotEmpty)
+        ? topResult.title.trim()
+        : null;
+    if (cardShelfNode is Map<String, dynamic> &&
+        normalizedFilter != 'artists' &&
+        normalizedFilter != 'albums') {
+      final cardItems =
+          _findAllByKey(cardShelfNode, 'musicResponsiveListItemRenderer');
+      for (final raw in cardItems) {
+        if (raw is! Map<String, dynamic>) continue;
+        final parsedSong = _parseResponsiveSong(
+          raw,
+          defaultAlbum: 'YouTube Music',
+          fallbackArtist: cardShelfArtist,
+        );
+        if (parsedSong != null &&
+            seenSongIds.add(parsedSong.id) &&
+            songs.length < limit) {
+          songs.add(parsedSong);
+        }
+      }
+    }
+
+    // 3. Walk every musicResponsiveListItemRenderer across search shelves.
+    final items = _findAllByKey(root, 'musicResponsiveListItemRenderer');
+    for (final raw in items) {
+      if (raw is! Map<String, dynamic>) continue;
+      final parsedSong = _parseResponsiveSong(
+        raw,
+        defaultAlbum: 'YouTube Music',
+        fallbackArtist: cardShelfArtist,
+      );
+      if (parsedSong != null) {
+        if (normalizedFilter == 'artists' || normalizedFilter == 'albums') {
+          continue;
+        }
+        if (seenSongIds.add(parsedSong.id) && songs.length < limit) {
+          songs.add(parsedSong);
+        }
+        continue;
+      }
+
+      final navEndpoint = raw['navigationEndpoint'];
+      final browseId =
+          (navEndpoint?['browseEndpoint']?['browseId'] as String?)?.trim();
+      if (browseId == null || browseId.isEmpty) continue;
+      final pageType = (navEndpoint?['browseEndpoint']
+                  ?['browseEndpointContextSupportedConfigs']
+                  ?['browseEndpointContextMusicConfig']?['pageType']
+              as String?)
+          ?.toUpperCase();
+
+      final flexColumns = raw['flexColumns'] as List<dynamic>? ?? const [];
+      final title = flexColumns.isNotEmpty
+          ? _extractRunsText(
+              flexColumns[0]['musicResponsiveListItemFlexColumnRenderer']
+                  ?['text'],
+            )
+          : '';
+      if (title.isEmpty) continue;
+      final subtitle = flexColumns.length > 1
+          ? _extractRunsText(
+              flexColumns[1]['musicResponsiveListItemFlexColumnRenderer']
+                  ?['text'],
+            )
+          : '';
+      final thumbUrl = _extractThumbnailUrl(raw['thumbnail']);
+
+      final isArtist = browseId.startsWith('UC') ||
+          (pageType?.contains('ARTIST') ?? false);
+      final isAlbum = browseId.startsWith('MPRE') ||
+          (pageType?.contains('ALBUM') ?? false);
+
+      if (isArtist) {
+        if (normalizedFilter == 'songs' || normalizedFilter == 'albums') {
+          continue;
+        }
+        if (seenArtistKeys.add(browseId) && artists.length < limit) {
+          artists.add(
+            YtmHomeItem(
+              id: browseId,
+              title: title,
+              subtitle: subtitle,
+              thumbnailUrl: thumbUrl,
+              type: YtmHomeItemType.artist,
+              browseId: browseId,
+            ),
+          );
+        }
+      } else if (isAlbum) {
+        if (normalizedFilter == 'songs' || normalizedFilter == 'artists') {
+          continue;
+        }
+        if (seenAlbumKeys.add(browseId) && albums.length < limit) {
+          albums.add(
+            YtmHomeItem(
+              id: browseId,
+              title: title,
+              subtitle: subtitle,
+              thumbnailUrl: thumbUrl,
+              type: YtmHomeItemType.album,
+              browseId: browseId,
+              playlist: YtmPlaylistInfo(
+                id: normalizeRawPlaylistId(browseId),
+                browseId: browseId,
+                title: title,
+                subtitle: subtitle,
+                thumbnailUrl: thumbUrl,
+              ),
+            ),
+          );
+        }
+      } else {
+        if (normalizedFilter == 'songs' ||
+            normalizedFilter == 'artists' ||
+            normalizedFilter == 'albums') {
+          continue;
+        }
+        if (seenPlaylistKeys.add(browseId) && playlists.length < limit) {
+          playlists.add(
+            YtmHomeItem(
+              id: browseId,
+              title: title,
+              subtitle: subtitle,
+              thumbnailUrl: thumbUrl,
+              type: YtmHomeItemType.playlist,
+              browseId: browseId,
+              playlist: YtmPlaylistInfo(
+                id: normalizeRawPlaylistId(browseId),
+                browseId: browseId,
+                title: title,
+                subtitle: subtitle,
+                thumbnailUrl: thumbUrl,
+              ),
+            ),
+          );
+        }
+      }
+    }
+
+    return YtmSearchResult(
+      topResult: topResult,
+      songs: List<Song>.unmodifiable(songs),
+      artists: List<YtmHomeItem>.unmodifiable(artists),
+      albums: List<YtmHomeItem>.unmodifiable(albums),
+      playlists: List<YtmHomeItem>.unmodifiable(playlists),
+    );
   }
 
   static YtmServerQueue? parseServerQueue(Map<String, dynamic> root) {
@@ -2661,6 +3410,7 @@ class YouTubeInnerTubeService {
     Map<String, dynamic> renderer, {
     required String defaultAlbum,
     String? fallbackArtworkUrl,
+    String? fallbackArtist,
   }) {
     final videoId = _extractVideoIdFromResponsive(renderer);
     if (videoId == null || videoId.isEmpty) return null;
@@ -2739,7 +3489,11 @@ class YouTubeInnerTubeService {
     return _buildYtmSong(
       videoId: videoId,
       title: title,
-      artist: artist.isEmpty ? 'YouTube Music' : artist,
+      artist: artist.isNotEmpty
+          ? artist
+          : ((fallbackArtist?.trim().isNotEmpty == true)
+              ? fallbackArtist!.trim()
+              : 'YouTube Music'),
       album: album,
       durationMs: durationMs,
       artworkUrl: artworkUrl,

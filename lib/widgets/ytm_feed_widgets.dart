@@ -4,14 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/animation/app_motion.dart';
 import '../core/constants/app_constants.dart';
 import '../core/l10n/app_strings.dart';
 import '../core/services/youtube/youtube_auth_service.dart';
 import '../core/services/youtube/youtube_innertube_service.dart';
 import '../core/theme/app_theme.dart';
+import '../core/utils/user_friendly_error.dart';
 import '../models/song.dart';
 import '../providers/online_music_provider.dart';
+import '../providers/settings_provider.dart';
 import 'artwork_image.dart';
+import 'glass_container.dart';
 
 /// Shared bottom scroll clearance across Home, New, and Radio tabs so content
 /// clears the floating MiniPlayer + bottom navigation dock.
@@ -59,17 +63,93 @@ Future<void> showYtmAccountQuickSheet(
   required YouTubeAccountSession? session,
   required AppStrings strings,
 }) {
-  return showModalBottomSheet<void>(
+  bool reduceMotion = false;
+  try {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final appearance = container.read(appearanceSettingsProvider).asData?.value;
+    reduceMotion = AppMotion.shouldReduceMotion(context, appearance);
+  } catch (_) {
+    reduceMotion = MediaQuery.disableAnimationsOf(context);
+  }
+
+  final baseTheme = Theme.of(context);
+  final isDark = baseTheme.brightness == Brightness.dark;
+  final glassTint = isDark
+      ? const Color(0xFF14161E)
+      : Color.alphaBlend(
+          baseTheme.colorScheme.surface.withValues(alpha: 0.72),
+          Colors.white,
+        );
+
+  return showGeneralDialog<void>(
     context: context,
-    builder: (ctx) => YtmAccountQuickSheet(
-      session: session,
-      strings: strings,
-      hostContext: context,
-    ),
+    useRootNavigator: true,
+    barrierDismissible: true,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.black.withValues(alpha: isDark ? 0.52 : 0.34),
+    transitionDuration:
+        reduceMotion ? Duration.zero : const Duration(milliseconds: 220),
+    transitionBuilder: (ctx, animation, secondaryAnimation, child) {
+      if (reduceMotion) return child;
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+    pageBuilder: (dialogContext, animation, secondaryAnimation) {
+      final maxHeight = MediaQuery.sizeOf(dialogContext).height * 0.74;
+      return SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 400,
+                maxHeight: maxHeight,
+              ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.18),
+                      blurRadius: 34,
+                      offset: const Offset(0, 14),
+                    ),
+                  ],
+                ),
+                child: GlassContainer(
+                  key: const ValueKey('ytm_account_liquid_glass_dialog'),
+                  borderRadius: BorderRadius.circular(28),
+                  blurOverride: 24.0,
+                  tintColor: glassTint,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: YtmAccountQuickSheet(
+                      session: session,
+                      strings: strings,
+                      hostContext: context,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
   );
 }
 
-class YtmAccountQuickSheet extends ConsumerWidget {
+class YtmAccountQuickSheet extends ConsumerStatefulWidget {
   const YtmAccountQuickSheet({
     super.key,
     required this.session,
@@ -82,132 +162,456 @@ class YtmAccountQuickSheet extends ConsumerWidget {
   final BuildContext? hostContext;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<YtmAccountQuickSheet> createState() =>
+      _YtmAccountQuickSheetState();
+}
+
+class _YtmAccountQuickSheetState extends ConsumerState<YtmAccountQuickSheet> {
+  int? _switchingChannelIndex;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final semantic = AppSemanticColors.of(context);
-    final isVi = strings.language == AppLanguage.vi;
-    final activeSession = session;
+    final isVi = widget.strings.language == AppLanguage.vi;
+    final liveSession = ref.watch(ytmAccountProvider).asData?.value;
+    final activeSession = liveSession ?? widget.session;
+    final isSignedIn = activeSession != null && activeSession.isValid;
+    final channelsAsync =
+        isSignedIn ? ref.watch(ytmAccountChannelsProvider) : null;
+    final channels = channelsAsync?.asData?.value ?? const <YtmAccountChannel>[];
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              strings.ytmAccountSection,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: semantic.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (activeSession != null && activeSession.isValid) ...[
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 56),
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: YtmProfileAvatar(
-                    session: activeSession,
-                    initials: ytmInitialsFromName(activeSession.accountName),
-                    size: 46,
-                  ),
-                  title: Text(
-                    activeSession.accountName ?? 'YouTube Music',
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: semantic.textPrimary,
-                    ),
-                  ),
-                  subtitle: Text(
-                    activeSession.accountHandle ?? strings.ytmSignedInAs,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: semantic.textSecondary,
-                    ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 14, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.strings.ytmAccountSection,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: semantic.textPrimary,
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-              Row(
+              if (isSignedIn)
+                IconButton(
+                  tooltip: isVi ? 'Quét lại kênh' : 'Rescan channels',
+                  icon: (channelsAsync?.isLoading ?? false)
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          Icons.refresh_rounded,
+                          size: 20,
+                          color: semantic.textSecondary,
+                        ),
+                  onPressed: (channelsAsync?.isLoading ?? false)
+                      ? null
+                      : () {
+                          ref.read(ytmAccountProvider.notifier).refreshProfile();
+                          ref.invalidate(ytmAccountChannelsProvider);
+                        },
+                ),
+              IconButton(
+                tooltip: widget.strings.close,
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 20,
+                  color: semantic.textSecondary,
+                ),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+          if (isSignedIn) ...[
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 48),
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 56),
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: YtmProfileAvatar(
+                        session: activeSession,
+                        initials: ytmInitialsFromName(activeSession.accountName),
+                        size: 46,
                       ),
-                      onPressed: () {
-                        Navigator.pop(context);
-                        final navCtx = hostContext ?? context;
-                        if (navCtx.mounted) {
-                          navCtx.go(AppRoutes.library);
-                        }
-                      },
-                      icon: const Icon(Icons.library_music_outlined),
-                      label: Text(
-                        strings.tabYtmLibrary,
+                      title: Text(
+                        activeSession.accountName ?? 'YouTube Music',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: semantic.textPrimary,
+                        ),
+                      ),
+                      subtitle: Text(
+                        activeSession.accountHandle ??
+                            widget.strings.ytmSignedInAs,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: semantic.textSecondary,
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton.tonalIcon(
+                  const SizedBox(height: 8),
+                  Divider(color: semantic.borderSubtle, height: 1),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.switch_account_rounded,
+                        size: 16,
+                        color: semantic.textSecondary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        widget.strings.switchChannel,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: semantic.textSecondary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  if (channelsAsync != null &&
+                      channelsAsync.isLoading &&
+                      channels.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            isVi
+                                ? 'Đang quét các kênh...'
+                                : 'Scanning channels...',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: semantic.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (channelsAsync != null &&
+                      channelsAsync.hasError &&
+                      channels.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: TextButton.icon(
+                        onPressed: () =>
+                            ref.invalidate(ytmAccountChannelsProvider),
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: Text(
+                          isVi
+                              ? 'Không quét được kênh. Thử lại'
+                              : 'Could not scan channels. Retry',
+                        ),
+                      ),
+                    )
+                  else if (channels.isNotEmpty)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        padding: EdgeInsets.zero,
+                        itemCount: channels.length,
+                        itemBuilder: (ctx, index) {
+                          final channel = channels[index];
+                          final isSwitching = _switchingChannelIndex == index;
+                          return ListTile(
+                            dense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 6),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            enabled: _switchingChannelIndex == null,
+                            leading: _AccountChannelAvatar(
+                              avatarUrl: channel.avatarUrl,
+                              initials: ytmInitialsFromName(channel.name),
+                              size: 36,
+                            ),
+                            title: Text(
+                              channel.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: channel.isSelected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: semantic.textPrimary,
+                              ),
+                            ),
+                            subtitle: (channel.handle ?? '').isNotEmpty
+                                ? Text(
+                                    channel.handle!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: semantic.textSecondary,
+                                    ),
+                                  )
+                                : null,
+                            trailing: isSwitching
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : channel.isSelected
+                                    ? Icon(
+                                        Icons.check_circle_rounded,
+                                        size: 20,
+                                        color: theme.colorScheme.primary,
+                                      )
+                                    : null,
+                            onTap: () async {
+                              if (channel.isSelected) {
+                                Navigator.of(context).pop();
+                                return;
+                              }
+                              final targetCtx = widget.hostContext ?? ctx;
+                              final navigator = Navigator.of(ctx);
+                              setState(() => _switchingChannelIndex = index);
+                              try {
+                                await ref
+                                    .read(ytmAccountProvider.notifier)
+                                    .switchChannel(channel);
+                                if (mounted) {
+                                  navigator.pop();
+                                }
+                                if (targetCtx.mounted) {
+                                  ScaffoldMessenger.of(targetCtx).showSnackBar(
+                                    SnackBar(
+                                      behavior: SnackBarBehavior.floating,
+                                      content: Text(
+                                        widget.strings.switchedToChannel
+                                            .replaceFirst(
+                                          '{name}',
+                                          channel.name,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
+                              } catch (e) {
+                                if (mounted) {
+                                  setState(
+                                    () => _switchingChannelIndex = null,
+                                  );
+                                }
+                                if (targetCtx.mounted) {
+                                  final friendly = UserFriendlyError.format(
+                                    e,
+                                    language: widget.strings.language,
+                                  );
+                                  ScaffoldMessenger.of(targetCtx).showSnackBar(
+                                    SnackBar(
+                                      behavior: SnackBarBehavior.floating,
+                                      content: Text(
+                                        widget.strings.failedSwitchChannel
+                                            .replaceFirst('{error}', friendly),
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                          );
+                        },
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        isVi
+                            ? 'Chưa thấy kênh phụ nào. Chạm biểu tượng làm mới để quét lại.'
+                            : 'No secondary channels found yet. Tap refresh to rescan.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: semantic.textSecondary,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            textStyle: theme.textTheme.labelLarge?.copyWith(
+                              fontSize: 13,
+                            ),
+                          ),
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            final navCtx = widget.hostContext ?? context;
+                            if (navCtx.mounted) {
+                              navCtx.go(AppRoutes.library);
+                            }
+                          },
+                          icon: const Icon(
+                            Icons.library_music_outlined,
+                            size: 18,
+                          ),
+                          label: Text(
+                            widget.strings.tabYtmLibrary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            textStyle: theme.textTheme.labelLarge?.copyWith(
+                              fontSize: 13,
+                            ),
+                          ),
+                          onPressed: () async {
+                            Navigator.of(context).pop();
+                            await ref
+                                .read(ytmAccountProvider.notifier)
+                                .signOut();
+                          },
+                          icon: const Icon(Icons.logout_rounded, size: 18),
+                          label: Text(
+                            widget.strings.ytmSignOut,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ] else ...[
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 6),
+                  Text(
+                    widget.strings.ytmSignInSubtitle,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: semantic.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
                       style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 48),
+                        minimumSize: const Size.fromHeight(48),
                       ),
                       onPressed: () async {
-                        Navigator.pop(context);
-                        await ref.read(ytmAccountProvider.notifier).signOut();
+                        final targetCtx = widget.hostContext ?? context;
+                        Navigator.of(context).pop();
+                        try {
+                          await ref
+                              .read(ytmAccountProvider.notifier)
+                              .signInWithWebView();
+                        } catch (e) {
+                          if (targetCtx.mounted) {
+                            ScaffoldMessenger.of(targetCtx).showSnackBar(
+                              SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                content: Text(
+                                  formatYtmFeedError(e, isVi: isVi),
+                                ),
+                              ),
+                            );
+                          }
+                        }
                       },
-                      icon: const Icon(Icons.logout_rounded),
-                      label: Text(
-                        strings.ytmSignOut,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      icon: const Icon(Icons.login_rounded),
+                      label: Text(widget.strings.ytmSignIn),
                     ),
                   ),
                 ],
               ),
-            ] else ...[
-              Text(
-                strings.ytmSignInSubtitle,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: semantic.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                  ),
-                  onPressed: () async {
-                    final targetCtx = hostContext ?? context;
-                    Navigator.pop(context);
-                    try {
-                      await ref
-                          .read(ytmAccountProvider.notifier)
-                          .signInWithWebView();
-                    } catch (e) {
-                      if (targetCtx.mounted) {
-                        ScaffoldMessenger.of(targetCtx).showSnackBar(
-                          SnackBar(
-                            content: Text(formatYtmFeedError(e, isVi: isVi)),
-                          ),
-                        );
-                      }
-                    }
-                  },
-                  icon: const Icon(Icons.login_rounded),
-                  label: Text(strings.ytmSignIn),
-                ),
-              ),
-            ],
+            ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AccountChannelAvatar extends StatelessWidget {
+  const _AccountChannelAvatar({
+    required this.avatarUrl,
+    required this.initials,
+    required this.size,
+  });
+
+  final String? avatarUrl;
+  final String initials;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final url = avatarUrl?.trim() ?? '';
+    if (url.isNotEmpty) {
+      return ClipOval(
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: ArtworkImage(
+            artworkPath: url,
+            size: size,
+            borderRadius: BorderRadius.circular(size),
+          ),
+        ),
+      );
+    }
+    return CircleAvatar(
+      radius: size / 2,
+      backgroundColor: theme.colorScheme.primaryContainer,
+      child: Text(
+        initials,
+        style: TextStyle(
+          fontSize: size * 0.36,
+          fontWeight: FontWeight.w700,
+          color: theme.colorScheme.onPrimaryContainer,
         ),
       ),
     );

@@ -35,7 +35,7 @@ class SmoothPlaybackPositionController extends ValueNotifier<Duration> {
 
   /// Drift beyond this threshold triggers an immediate seek snap instead of
   /// gradual convergence.
-  static const int seekSnapThresholdMs = 350;
+  static const int seekSnapThresholdMs = 200;
 
   late final Ticker _ticker;
 
@@ -121,16 +121,29 @@ class SmoothPlaybackPositionController extends ValueNotifier<Duration> {
           _setValue(clampedPos, notify: notify);
         }
       } else if (positionChanged && driftMs != 0) {
-        // Gentle convergence during steady playback avoids visible micro-jumps
-        // between ticker frames and lower-frequency player position ticks.
-        final blendedMs = value.inMilliseconds + (driftMs * 0.4).round();
-        final blended = _clampDuration(
-          Duration(milliseconds: blendedMs),
-          nextDuration,
-        );
-        _anchorPosition = blended;
-        _anchorTickElapsed = _currentTickElapsed;
-        _setValue(blended, notify: notify);
+        // Forward lag: converge briskly so lyrics stay locked on the vocal.
+        // Small backward drift (-100..0ms): ignore stale player tick jitter so
+        // lyrics don't stutter backwards during smooth interpolation.
+        if (driftMs > 0) {
+          final factor = driftMs >= 25 ? 0.75 : 0.4;
+          final deltaMs = (driftMs * factor).round();
+          final blended = _clampDuration(
+            Duration(milliseconds: value.inMilliseconds + (deltaMs > 0 ? deltaMs : driftMs)),
+            nextDuration,
+          );
+          _anchorPosition = blended;
+          _anchorTickElapsed = _currentTickElapsed;
+          _setValue(blended, notify: notify);
+        } else if (driftMs < -100) {
+          final blendedMs = value.inMilliseconds + (driftMs * 0.2).round();
+          final blended = _clampDuration(
+            Duration(milliseconds: blendedMs),
+            nextDuration,
+          );
+          _anchorPosition = blended;
+          _anchorTickElapsed = _currentTickElapsed;
+          _setValue(blended, notify: notify);
+        }
       }
 
       _lastReportedPosition = clampedPos;
@@ -250,23 +263,44 @@ class _SmoothPlaybackPositionScopeState
   void initState() {
     super.initState();
     final progress = ref.read(playbackProgressProvider).asData?.value;
-    final speed = ref.read(playbackSpeedProvider).asData?.value ?? 1.0;
-    final isPlaying = ref.read(isPlayingProvider).asData?.value ?? false;
+    final speed = ref.read(playbackSpeedProvider).asData?.value;
+    final isPlaying = ref.read(isPlayingProvider).asData?.value;
     final song = ref.read(currentSongProvider).asData?.value;
     final processingState =
         ref.read(playerStateStreamProvider).asData?.value.processingState;
-    final isBuffering = processingState == ProcessingState.buffering ||
-        processingState == ProcessingState.loading;
 
-    _lastSongId = song?.id;
+    dynamic playerStateFallback;
+    if (progress == null || isPlaying == null || song == null) {
+      try {
+        playerStateFallback = ref.read(audioPlayerServiceProvider).currentState;
+      } catch (_) {
+        playerStateFallback = null;
+      }
+    }
+
+    final effectiveSong = song ?? playerStateFallback?.currentSong;
+    final effectivePos =
+        progress?.position ?? (playerStateFallback?.position as Duration?) ?? Duration.zero;
+    final effectiveDur =
+        progress?.duration ?? (playerStateFallback?.duration as Duration?) ?? Duration.zero;
+    final effectiveSpeed =
+        speed ?? (playerStateFallback?.speed as double?) ?? 1.0;
+    final effectiveIsPlaying =
+        isPlaying ?? (playerStateFallback?.isPlaying as bool?) ?? false;
+    final effectiveProc =
+        processingState ?? (playerStateFallback?.processingState as ProcessingState?);
+    final isBuffering = effectiveProc == ProcessingState.buffering ||
+        effectiveProc == ProcessingState.loading;
+
+    _lastSongId = effectiveSong?.id as String?;
     _controller = SmoothPlaybackPositionController(
       vsync: this,
-      initialPosition: progress?.position ?? Duration.zero,
-      initialDuration: progress?.duration ?? Duration.zero,
-      initialSpeed: speed,
-      initialIsPlaying: isPlaying,
+      initialPosition: effectivePos,
+      initialDuration: effectiveDur,
+      initialSpeed: effectiveSpeed,
+      initialIsPlaying: effectiveIsPlaying,
       initialIsBuffering: isBuffering,
-      initialTrackId: song?.id,
+      initialTrackId: _lastSongId,
     );
   }
 

@@ -8,18 +8,28 @@ import 'package:flutter/services.dart';
 @immutable
 class AudioEffectsCapabilities {
   const AudioEffectsCapabilities({
+    this.equalizerSupported = false,
+    this.loudnessSupported = false,
     this.bassBoostSupported = false,
     this.virtualizerSupported = false,
     this.reverbSupported = false,
     this.isHardwareSupported = false,
     this.hasProbedHardware = false,
+    this.eqMinDecibels,
+    this.eqMaxDecibels,
+    this.eqCenterFrequenciesHz = const [],
   });
 
+  final bool equalizerSupported;
+  final bool loudnessSupported;
   final bool bassBoostSupported;
   final bool virtualizerSupported;
   final bool reverbSupported;
   final bool isHardwareSupported;
   final bool hasProbedHardware;
+  final double? eqMinDecibels;
+  final double? eqMaxDecibels;
+  final List<double> eqCenterFrequenciesHz;
 
   factory AudioEffectsCapabilities.fromMap(
     Map<dynamic, dynamic>? map, {
@@ -28,36 +38,63 @@ class AudioEffectsCapabilities {
     if (map == null) {
       return AudioEffectsCapabilities(hasProbedHardware: hasProbedHardware);
     }
+    final eq = map['equalizerSupported'] as bool? ?? false;
+    final loudness = map['loudnessSupported'] as bool? ?? false;
     final bass = map['bassBoostSupported'] as bool? ?? false;
     final virt = map['virtualizerSupported'] as bool? ?? false;
     final rev = map['reverbSupported'] as bool? ?? false;
-    final any = map['isHardwareSupported'] as bool? ?? (bass || virt || rev);
+    final any = map['isHardwareSupported'] as bool? ??
+        (eq || loudness || bass || virt || rev);
+    final rawMinDb = map['eqMinDecibels'];
+    final rawMaxDb = map['eqMaxDecibels'];
+    final rawFreqs = map['eqCenterFrequenciesHz'];
+    final freqs = rawFreqs is List
+        ? rawFreqs
+            .whereType<num>()
+            .map((e) => e.toDouble())
+            .toList(growable: false)
+        : const <double>[];
     return AudioEffectsCapabilities(
+      equalizerSupported: eq,
+      loudnessSupported: loudness,
       bassBoostSupported: bass,
       virtualizerSupported: virt,
       reverbSupported: rev,
       isHardwareSupported: any,
       hasProbedHardware: hasProbedHardware,
+      eqMinDecibels: rawMinDb is num ? rawMinDb.toDouble() : null,
+      eqMaxDecibels: rawMaxDb is num ? rawMaxDb.toDouble() : null,
+      eqCenterFrequenciesHz: freqs,
     );
   }
 
   @override
   bool operator ==(Object other) {
     return other is AudioEffectsCapabilities &&
+        other.equalizerSupported == equalizerSupported &&
+        other.loudnessSupported == loudnessSupported &&
         other.bassBoostSupported == bassBoostSupported &&
         other.virtualizerSupported == virtualizerSupported &&
         other.reverbSupported == reverbSupported &&
         other.isHardwareSupported == isHardwareSupported &&
-        other.hasProbedHardware == hasProbedHardware;
+        other.hasProbedHardware == hasProbedHardware &&
+        other.eqMinDecibels == eqMinDecibels &&
+        other.eqMaxDecibels == eqMaxDecibels &&
+        listEquals(other.eqCenterFrequenciesHz, eqCenterFrequenciesHz);
   }
 
   @override
   int get hashCode => Object.hash(
+        equalizerSupported,
+        loudnessSupported,
         bassBoostSupported,
         virtualizerSupported,
         reverbSupported,
         isHardwareSupported,
         hasProbedHardware,
+        eqMinDecibels,
+        eqMaxDecibels,
+        Object.hashAll(eqCenterFrequenciesHz),
       );
 }
 
@@ -114,6 +151,16 @@ abstract class NativeAudioEffectsDelegate {
     required int reverbPreset,
   });
 
+  Future<AudioEffectsCapabilities> setEqualizer({
+    required bool enabled,
+    required List<double> bands,
+  });
+
+  Future<AudioEffectsCapabilities> setLoudnessGain({
+    required bool enabled,
+    required double targetGainDb,
+  });
+
   Future<void> release();
 }
 
@@ -154,6 +201,54 @@ class _MethodChannelAudioEffectsDelegate implements NativeAudioEffectsDelegate {
         },
       );
       return AudioEffectsCapabilities.fromMap(result);
+    } on MissingPluginException {
+      return const AudioEffectsCapabilities();
+    } on PlatformException {
+      return const AudioEffectsCapabilities(hasProbedHardware: true);
+    }
+  }
+
+  @override
+  Future<AudioEffectsCapabilities> setEqualizer({
+    required bool enabled,
+    required List<double> bands,
+  }) async {
+    try {
+      final result = await _channel.invokeMethod<dynamic>(
+        'setEqualizer',
+        <String, dynamic>{
+          'enabled': enabled,
+          'bands': bands,
+        },
+      );
+      if (result is Map) {
+        return AudioEffectsCapabilities.fromMap(result);
+      }
+      return const AudioEffectsCapabilities();
+    } on MissingPluginException {
+      return const AudioEffectsCapabilities();
+    } on PlatformException {
+      return const AudioEffectsCapabilities(hasProbedHardware: true);
+    }
+  }
+
+  @override
+  Future<AudioEffectsCapabilities> setLoudnessGain({
+    required bool enabled,
+    required double targetGainDb,
+  }) async {
+    try {
+      final result = await _channel.invokeMethod<dynamic>(
+        'setLoudnessGain',
+        <String, dynamic>{
+          'enabled': enabled,
+          'targetGainDb': targetGainDb,
+        },
+      );
+      if (result is Map) {
+        return AudioEffectsCapabilities.fromMap(result);
+      }
+      return const AudioEffectsCapabilities();
     } on MissingPluginException {
       return const AudioEffectsCapabilities();
     } on PlatformException {
@@ -222,6 +317,39 @@ class NativeAudioEffectsService {
       bassBoost: safeBass,
       virtualizer: safeVirt,
       reverbPreset: safeReverb,
+    );
+    return _lastCapabilities;
+  }
+
+  Future<AudioEffectsCapabilities> setEqualizer({
+    required bool enabled,
+    required List<double> bands,
+  }) async {
+    if (!_supportsChannelCalls) {
+      return _lastCapabilities;
+    }
+    final safeBands = bands
+        .map((b) => b.isFinite ? b.clamp(-15.0, 15.0).toDouble() : 0.0)
+        .toList(growable: false);
+    _lastCapabilities = await _delegate.setEqualizer(
+      enabled: enabled,
+      bands: safeBands,
+    );
+    return _lastCapabilities;
+  }
+
+  Future<AudioEffectsCapabilities> setLoudnessGain({
+    required bool enabled,
+    required double targetGainDb,
+  }) async {
+    if (!_supportsChannelCalls) {
+      return _lastCapabilities;
+    }
+    final safeGain =
+        targetGainDb.isFinite ? targetGainDb.clamp(0.0, 15.0).toDouble() : 0.0;
+    _lastCapabilities = await _delegate.setLoudnessGain(
+      enabled: enabled,
+      targetGainDb: safeGain,
     );
     return _lastCapabilities;
   }

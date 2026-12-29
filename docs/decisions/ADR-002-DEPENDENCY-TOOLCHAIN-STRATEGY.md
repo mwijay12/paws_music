@@ -1,8 +1,8 @@
 # ADR-002: Dependency & Android Toolchain Strategy
 
-- **Date:** 2026-12-12 *(Reconciled 2026-12-24 for Stage 3 / `v1.8.8+20`)*
+- **Date:** 2026-12-12 *(Reconciled 2026-12-25 for `v2.0.2+23`)*
 - **Status:** Accepted (Active Dependency & Toolchain Strategy)
-- **Current Release:** `1.8.8+20` (`main`)
+- **Current Release:** `2.0.2+23` (`main` @ `099cf2d`)
 
 ---
 
@@ -12,7 +12,7 @@ Five long-term dependency and toolchain items require explicit governance in Paw
 
 1. **`sqlite3_flutter_libs: ^0.6.0+eol` (Removed in Stage 3):** Marked end-of-life (`+eol`) upstream as Drift / `sqlite3` transitioned to Dart Native Assets (`sqlite3` 3.x build hooks).
 2. **`on_audio_query_pluse: ^3.0.7` (Retired in Stage 3):** Unofficial fork of `on_audio_query` previously used strictly as a secondary fallback in `MusicLibraryService` behind Paws Music's native `MainActivity.kt` MediaStore `MethodChannel` (`com.example.paws_music/media_scanner`), while bringing transitive `on_audio_query_plus_android` Java/MediaStore deprecation warnings during Gradle compilation.
-3. **`youtube_explode_dart: ^3.1.0` (`pubspec.yaml:53`):** Relies on reverse-engineered YouTube player endpoints that can break on upstream InnerTube changes.
+3. **`youtube_explode_dart: ^3.1.0` (`pubspec.yaml:51`):** Relies on reverse-engineered YouTube player endpoints that can break on upstream InnerTube changes.
 4. **Android Toolchain (`android/app/build.gradle.kts:94`, `android/gradle.properties`):** Uses `compileSdk = 37` (required by `permission_handler_android`) alongside Flutter-generated `android.newDsl=false` and `android.builtInKotlin=false` flags that emit AGP 10 deprecation warnings.
 5. **`androidx.javascriptengine:javascriptengine:1.1.1` (`android/app/build.gradle.kts:181`):** Provides the isolated V8/WebView-backed JS sandbox used by `YouTubeChallengeSolver.kt` to evaluate `yt.solver.core.min.js` / `yt.solver.lib.min.js` for YouTube `n` and `signatureCipher` challenges, and raises the minimum supported Android API level to `minSdk = 26` (Android 8.0 Oreo).
 
@@ -37,7 +37,7 @@ Major dependency upgrades or native build-system overhauls must be evaluated in 
   - Kept an optional typed `Future<List<Map<String, dynamic>>> Function()? _fallbackScanner` test seam so existing tests (`gate1_queue_cleanup_test.dart`) remain compatible.
   - Hardened `MainActivity.kt` `scanDeviceAudio` MediaStore query across API 26–37 with null-safe cursor helpers, API 29+ `IS_PENDING` filtering, API 30+ `GENRE` / `AudioColumns.BITRATE` guards, `DATE_ADDED`, and `content://media/external/audio/albumart/<albumId>` URI mapping (`MainActivityMediaStoreTest.kt`).
   - Added `SCAN_ERROR` / `MissingPluginException` safety so failed native scans without a fallback report `scanCompleted: false` and never trigger destructive pruning.
-- **Follow-Up Note:** Existing unowned `test/comprehensive_audit_test.dart:910` mocks the retired `com.lucasjosino.on_audio_query` `MethodChannel` and should be updated to target `com.example.paws_music/media_scanner` in a follow-up test cleanup.
+- **Test Verification Note:** `test/comprehensive_audit_test.dart` was already migrated to `com.example.paws_music/media_scanner` in commit `601e1b4` (lines 895 and 919). Only `test/stage3_adr002_audio_test.dart` (lines 36, 52, and 163) references the retired `com.lucasjosino.on_audio_query` channel as a negative assertion verifying it is never invoked.
 
 ### 2.3 `youtube_explode_dart: ^3.1.0`
 - **Decision:** Retain as bounded secondary fallback behind Paws Music's authenticated InnerTube resolver (`YouTubeMusicService` 5-client cascade + `10s` per-client timeout + `YouTubeStreamException` fail-fast). Isolate upstream schema/URL changes inside `youtube_music_service.dart` with mocked regression tests (`wave1_ytm_reliability_test.dart`, `wave3_ytm_lifecycle_downloads_test.dart`).
@@ -50,7 +50,7 @@ Major dependency upgrades or native build-system overhauls must be evaluated in 
 ### 2.5 `androidx.javascriptengine:javascriptengine:1.1.1` & `minSdk = 26`
 - **Decision:** Adopt `minSdk = maxOf(flutter.minSdkVersion, 26)` (`android/app/build.gradle.kts:107`) in `v1.8.7+19` as required by `androidx.javascriptengine:javascriptengine:1.1.1`. Keep `-keep class androidx.javascriptengine.** { *; }` in `android/app/proguard-rules.pro` so R8 shrinking preserves the JS sandbox bridge in release APKs.
 - **Rationale:** Evaluating YouTube `n`/`sig` challenge scripts inside `JavaScriptSandbox` avoids shipping a custom JS engine or falling back to an unrestricted WebView. Android 8.0 (`API 26`) is required for `androidx.javascriptengine:1.1.1` compatibility; devices below API 26 are intentionally dropped starting with `v1.8.7+19`.
-- **Verification Gate:** Release APK ZIP check confirms `assets/ejs/yt.solver.core.min.js` and `assets/ejs/yt.solver.lib.min.js` are bundled, R8 release builds succeed with the keep rule, and `YouTubeChallengeSolverTest.kt` passes under `:app:testDebugUnitTest`.
+- **Verification Gate:** Release APK ZIP check confirms `android/app/src/main/assets/ejs/yt.solver.core.min.js` and `android/app/src/main/assets/ejs/yt.solver.lib.min.js` are bundled (packaged at `assets/ejs/` in the APK), R8 release builds succeed with the keep rule, and `YouTubeChallengeSolverTest.kt` passes under `:app:testDebugUnitTest`.
 
 ### 2.6 Material You Seed Color Channel Guard (`getMaterialYouSeedColor`)
 - **Decision (Executed in Stage 3):** Added `"getMaterialYouSeedColor"` on `MethodChannel("com.example.paws_music/device_info")` in `MainActivity.kt`.

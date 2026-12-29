@@ -1,14 +1,17 @@
 package com.example.paws_music
 
 import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.PresetReverb
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import kotlin.math.roundToInt
 
 /**
- * Manages hardware-backed Android AudioEffect instances (BassBoost, Virtualizer,
- * and PresetReverb) bound to ExoPlayer's active audioSessionId.
+ * Manages hardware-backed Android AudioEffect instances (Equalizer,
+ * LoudnessEnhancer, BassBoost, Virtualizer, and PresetReverb) bound safely
+ * to ExoPlayer's active audioSessionId without crashing when sessionId is unset.
  */
 class AudioEffectsManager {
     companion object {
@@ -18,8 +21,25 @@ class AudioEffectsManager {
             (level.coerceIn(0.0, 1.0) * 1000.0).roundToInt().coerceIn(0, 1000).toShort()
 
         internal fun clampReverbPreset(preset: Int): Int = preset.coerceIn(0, 6)
+
+        internal fun interpolateBands(source: List<Double>, targetCount: Int): List<Double> {
+            if (targetCount <= 0) return emptyList()
+            if (source.isEmpty()) return List(targetCount) { 0.0 }
+            if (source.size == targetCount) return source
+            if (source.size == 1) return List(targetCount) { source[0] }
+            if (targetCount == 1) return listOf(source.average())
+            return List(targetCount) { i ->
+                val pos = i.toDouble() * (source.size - 1) / (targetCount - 1)
+                val low = pos.toInt().coerceIn(0, source.size - 1)
+                val high = (low + 1).coerceIn(0, source.size - 1)
+                val frac = pos - low
+                source[low] + (source[high] - source[low]) * frac
+            }
+        }
     }
 
+    private var equalizer: Equalizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var bassBoost: BassBoost? = null
 
     // Retained for Android API < 34 compatibility; guarded by @Suppress("DEPRECATION").
@@ -27,6 +47,8 @@ class AudioEffectsManager {
     private var virtualizer: android.media.audiofx.Virtualizer? = null
     private var presetReverb: PresetReverb? = null
 
+    private var equalizerSupported = false
+    private var loudnessSupported = false
     private var bassBoostSupported = false
     private var virtualizerSupported = false
     private var reverbSupported = false
@@ -36,6 +58,11 @@ class AudioEffectsManager {
     private var lastBassBoost = 0.0
     private var lastVirtualizer = 0.0
     private var lastReverbPreset = 0
+
+    private var lastEqEnabled = false
+    private var lastEqBands: List<Double> = emptyList()
+    private var lastLoudnessEnabled = false
+    private var lastLoudnessGainDb = 0.0
 
     fun register(flutterEngine: FlutterEngine) {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
@@ -52,6 +79,19 @@ class AudioEffectsManager {
                         val virt = call.argument<Number>("virtualizer")?.toDouble() ?: 0.0
                         val reverbPreset = call.argument<Number>("reverbPreset")?.toInt() ?: 0
                         result.success(setEffects(enabled, bass, virt, reverbPreset))
+                    }
+
+                    "setEqualizer" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val rawBands = call.argument<List<*>>("bands") ?: emptyList<Any>()
+                        val bands = rawBands.mapNotNull { (it as? Number)?.toDouble() }
+                        result.success(setEqualizer(enabled, bands))
+                    }
+
+                    "setLoudnessGain" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val gainDb = call.argument<Number>("targetGainDb")?.toDouble() ?: 0.0
+                        result.success(setLoudnessGain(enabled, gainDb))
                     }
 
                     "release" -> {
@@ -71,13 +111,35 @@ class AudioEffectsManager {
         }
 
         if (audioSessionId == currentSessionId &&
-            (bassBoost != null || virtualizer != null || presetReverb != null)
+            (equalizer != null ||
+                loudnessEnhancer != null ||
+                bassBoost != null ||
+                virtualizer != null ||
+                presetReverb != null)
         ) {
             return buildCapabilitiesMap()
         }
 
         release()
         currentSessionId = audioSessionId
+
+        try {
+            val eq = Equalizer(0, audioSessionId)
+            equalizer = eq
+            equalizerSupported = eq.numberOfBands > 0
+        } catch (_: Throwable) {
+            equalizer = null
+            equalizerSupported = false
+        }
+
+        try {
+            val le = LoudnessEnhancer(audioSessionId)
+            loudnessEnhancer = le
+            loudnessSupported = true
+        } catch (_: Throwable) {
+            loudnessEnhancer = null
+            loudnessSupported = false
+        }
 
         try {
             val bb = BassBoost(0, audioSessionId)
@@ -118,6 +180,26 @@ class AudioEffectsManager {
         return buildCapabilitiesMap()
     }
 
+    private fun setEqualizer(
+        enabled: Boolean,
+        bands: List<Double>
+    ): Map<String, Any> {
+        lastEqEnabled = enabled
+        lastEqBands = bands
+        applyEqualizerParameters()
+        return buildCapabilitiesMap()
+    }
+
+    private fun setLoudnessGain(
+        enabled: Boolean,
+        targetGainDb: Double
+    ): Map<String, Any> {
+        lastLoudnessEnabled = enabled
+        lastLoudnessGainDb = if (targetGainDb.isFinite()) targetGainDb.coerceIn(0.0, 15.0) else 0.0
+        applyLoudnessParameters()
+        return buildCapabilitiesMap()
+    }
+
     @Suppress("DEPRECATION")
     private fun attachVirtualizer(audioSessionId: Int) {
         try {
@@ -144,7 +226,52 @@ class AudioEffectsManager {
         }
     }
 
+    private fun applyEqualizerParameters() {
+        val eq = equalizer ?: return
+        try {
+            val numBands = eq.numberOfBands.toInt()
+            if (numBands <= 0) {
+                equalizerSupported = false
+                return
+            }
+            val range = eq.bandLevelRange
+            val minMb = if (range != null && range.size >= 2) range[0].toInt() else -1500
+            val maxMb = if (range != null && range.size >= 2) range[1].toInt() else 1500
+            if (lastEqBands.isNotEmpty()) {
+                val targetBands = interpolateBands(lastEqBands, numBands)
+                for (i in 0 until numBands) {
+                    val rawDb = targetBands[i]
+                    val safeDb = if (rawDb.isFinite()) rawDb else 0.0
+                    val targetMb = (safeDb * 100.0).roundToInt().coerceIn(minMb, maxMb).toShort()
+                    eq.setBandLevel(i.toShort(), targetMb)
+                }
+            }
+            eq.enabled = lastEqEnabled
+        } catch (_: Throwable) {
+            equalizerSupported = false
+        }
+    }
+
+    private fun applyLoudnessParameters() {
+        val le = loudnessEnhancer ?: return
+        try {
+            val safeGainDb = if (lastLoudnessGainDb.isFinite()) {
+                lastLoudnessGainDb.coerceIn(0.0, 15.0)
+            } else {
+                0.0
+            }
+            val shouldEnable = lastLoudnessEnabled && safeGainDb > 0.05
+            le.setTargetGain((safeGainDb * 100.0).roundToInt().coerceIn(0, 1500))
+            le.enabled = shouldEnable
+        } catch (_: Throwable) {
+            loudnessSupported = false
+        }
+    }
+
     private fun applyCurrentEffectParameters() {
+        applyEqualizerParameters()
+        applyLoudnessParameters()
+
         val bb = bassBoost
         if (bb != null) {
             try {
@@ -179,6 +306,18 @@ class AudioEffectsManager {
 
     fun release() {
         try {
+            equalizer?.release()
+        } catch (_: Throwable) {
+        }
+        equalizer = null
+
+        try {
+            loudnessEnhancer?.release()
+        } catch (_: Throwable) {
+        }
+        loudnessEnhancer = null
+
+        try {
             bassBoost?.release()
         } catch (_: Throwable) {
         }
@@ -192,6 +331,8 @@ class AudioEffectsManager {
         }
         presetReverb = null
 
+        equalizerSupported = false
+        loudnessSupported = false
         bassBoostSupported = false
         virtualizerSupported = false
         reverbSupported = false
@@ -208,11 +349,36 @@ class AudioEffectsManager {
     }
 
     private fun buildCapabilitiesMap(): Map<String, Any> {
-        return mapOf(
+        val map = mutableMapOf<String, Any>(
+            "equalizerSupported" to equalizerSupported,
+            "loudnessSupported" to loudnessSupported,
             "bassBoostSupported" to bassBoostSupported,
             "virtualizerSupported" to virtualizerSupported,
             "reverbSupported" to reverbSupported,
-            "isHardwareSupported" to (bassBoostSupported || virtualizerSupported || reverbSupported)
+            "isHardwareSupported" to (
+                equalizerSupported ||
+                    loudnessSupported ||
+                    bassBoostSupported ||
+                    virtualizerSupported ||
+                    reverbSupported
+                )
         )
+        val eq = equalizer
+        if (eq != null && equalizerSupported) {
+            try {
+                val numBands = eq.numberOfBands.toInt()
+                val range = eq.bandLevelRange
+                if (numBands > 0 && range != null && range.size >= 2) {
+                    val centerFreqs = (0 until numBands).map { i ->
+                        eq.getCenterFreq(i.toShort()) / 1000.0
+                    }
+                    map["eqMinDecibels"] = range[0] / 100.0
+                    map["eqMaxDecibels"] = range[1] / 100.0
+                    map["eqCenterFrequenciesHz"] = centerFreqs
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return map
     }
 }

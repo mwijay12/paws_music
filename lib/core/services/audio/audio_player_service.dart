@@ -709,24 +709,14 @@ class AudioPlayerService {
   }
 
   void _initAudioPlayer() {
-    if (!kIsWeb && Platform.isAndroid) {
-      try {
-        _androidEqualizer = AndroidEqualizer();
-        _androidLoudnessEnhancer = AndroidLoudnessEnhancer();
-        _player = AudioPlayer(
-          audioPipeline: AudioPipeline(
-            androidAudioEffects: [
-              _androidEqualizer!,
-              _androidLoudnessEnhancer!,
-            ],
-          ),
-        );
-        return;
-      } catch (_) {
-        _androidEqualizer = null;
-        _androidLoudnessEnhancer = null;
-      }
-    }
+    // Use a plain AudioPlayer without attaching AndroidEqualizer /
+    // AndroidLoudnessEnhancer via just_audio's AudioPipeline. In just_audio
+    // 0.10.6, setAudioSource() can call Equalizer.getNumberOfBands() on a null
+    // reference when ExoPlayer's initial audioSessionId is unset. Native DSP
+    // effects are safely attached via AudioEffectsManager on
+    // androidAudioSessionIdStream instead.
+    _androidEqualizer = null;
+    _androidLoudnessEnhancer = null;
     _player = AudioPlayer();
   }
 
@@ -979,15 +969,25 @@ class AudioPlayerService {
                   (sessionId != null && sessionId > 0) ? sessionId : null;
               _attachedAndroidAudioSessionId = validSession;
               if (validSession != null) {
-                await NativeAudioEffectsService.instance
+                final caps = await NativeAudioEffectsService.instance
                     .attachSession(validSession);
                 if (_isDisposed) return;
+                if (caps.eqCenterFrequenciesHz.isNotEmpty) {
+                  _emitEqualizerDeviceParams(
+                    EqualizerDeviceParams.fromHardware(
+                      minDecibels: caps.eqMinDecibels ?? EqualizerState.minBandGainDb,
+                      maxDecibels: caps.eqMaxDecibels ?? EqualizerState.maxBandGainDb,
+                      centerFrequenciesHz: caps.eqCenterFrequenciesHz,
+                    ),
+                  );
+                }
                 final pendingEq = _pendingEqualizerState;
                 if (pendingEq != null) {
                   await applyEqualizerState(pendingEq);
                 } else {
                   await _probeEqualizerDeviceParams();
                 }
+                await _syncLoudnessEnhancer();
               }
             },
             onError: (Object error, StackTrace stackTrace) {
@@ -1833,6 +1833,23 @@ class AudioPlayerService {
             AppLogger.w(
               'AndroidEqualizer apply failed: ${_sanitizeError(e)}',
               tag: 'AudioPlayerService',
+            ),
+          );
+        }
+      }
+    } else {
+      final eqCaps = await NativeAudioEffectsService.instance.setEqualizer(
+        enabled: eqState.enabled,
+        bands: eqState.bands,
+      );
+      if (eqCaps.hasProbedHardware) {
+        eqSupported = eqCaps.equalizerSupported;
+        if (eqCaps.eqCenterFrequenciesHz.isNotEmpty) {
+          _emitEqualizerDeviceParams(
+            EqualizerDeviceParams.fromHardware(
+              minDecibels: eqCaps.eqMinDecibels ?? EqualizerState.minBandGainDb,
+              maxDecibels: eqCaps.eqMaxDecibels ?? EqualizerState.maxBandGainDb,
+              centerFrequenciesHz: eqCaps.eqCenterFrequenciesHz,
             ),
           );
         }
@@ -3300,10 +3317,18 @@ class AudioPlayerService {
     final shouldBoost = effectiveExcessDb > 0.05;
     _lastLoudnessEnhancerDb = shouldBoost ? effectiveExcessDb : 0.0;
     final enhancer = _androidLoudnessEnhancer;
-    if (enhancer == null) return;
+    if (enhancer != null) {
+      try {
+        await enhancer.setEnabled(shouldBoost);
+        await enhancer.setTargetGain(_lastLoudnessEnhancerDb);
+      } catch (_) {}
+      return;
+    }
     try {
-      await enhancer.setEnabled(shouldBoost);
-      await enhancer.setTargetGain(_lastLoudnessEnhancerDb);
+      await NativeAudioEffectsService.instance.setLoudnessGain(
+        enabled: shouldBoost,
+        targetGainDb: _lastLoudnessEnhancerDb,
+      );
     } catch (_) {}
   }
 

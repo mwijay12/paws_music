@@ -72,8 +72,9 @@ cd android
 cd ..
 
 # 4. Verify Production Documentation allowlist & Markdown links
-python3 scripts/ci/check_docs_policy.py --mode repo --check-links
-python3 -m unittest discover -s scripts/ci -p "test_*.py" -v
+#    (Use `python` on Windows PowerShell, `python3` on Linux/macOS)
+python scripts/ci/check_docs_policy.py --mode repo --check-links
+python -m unittest discover -s scripts/ci -p "test_*.py" -v
 
 # 5. Verify live OTA manifest signature if update/manifest.json changed
 dart run tool/sign_ota_manifest.dart verify `
@@ -106,9 +107,10 @@ This repository permits **only** the following six Production Documentation file
 
 ### Multi-Layer Enforcement
 1. **`.gitignore`:** Ignores local non-production paths (`/docs/audits/`, `/docs/production-readiness/`, `/audits/`, `/audit/`, `/remediation/`, `/.agents/`, `/graphify-out/`).
-2. **Local Git Hooks (`.githooks/pre-commit`, `.githooks/pre-push`):** Installed via `python3 scripts/ci/install_git_hooks.py` to block staging, committing, or pushing any commit tree containing unapproved documentation.
-3. **CI Gate (`scripts/ci/check_docs_policy.py`):** Enforced in both `.github/workflows/docs-policy.yml` (on every branch push and PR) and `.github/workflows/android-ci.yml` (`Analyze, Test, Debug Build & Fail-Closed Guard`, required by GitHub branch ruleset `29181185`).
-4. **Release Changelog Updates:** User-facing or security-relevant changes merged to `main` should be summarized concisely under `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md).
+2. **Forbidden Directory Segments (`scripts/ci/check_docs_policy.py`):** Blocks any tracked or pushed file under `audits`, `audit`, `remediation`, `production-readiness`, `phase-reports`, `evidence`, `reports`, `.agents`, or `graphify-out`. Store audit reports, governance ledgers, and QA evidence strictly **outside** the repository (e.g., `../paws_music_reports_archive/` or a dedicated external QA directory).
+3. **Local Git Hooks (`.githooks/pre-commit`, `.githooks/pre-push`):** Installed via `python scripts/ci/install_git_hooks.py` (or `python3` on Linux/macOS) to block staging, committing, or pushing any commit tree containing unapproved documentation.
+4. **CI Gate (`scripts/ci/check_docs_policy.py`):** Enforced in both `.github/workflows/docs-policy.yml` (on every branch push and PR) and `.github/workflows/android-ci.yml` (`Analyze, Test, Debug Build & Fail-Closed Guard`, required by GitHub branch ruleset `29181185`).
+5. **Release Changelog Updates:** User-facing or security-relevant changes merged to `main` should be summarized concisely under `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 

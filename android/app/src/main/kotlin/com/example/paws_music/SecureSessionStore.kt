@@ -3,11 +3,14 @@ package com.example.paws_music
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -98,9 +101,24 @@ class SecureSessionStore(context: Context) {
             )
             val plaintext = cipher.doFinal(ciphertext)
             String(plaintext, Charsets.UTF_8)
-        } catch (_: Exception) {
-            // Purge corrupted or un-decryptable entries (e.g., invalidated keystore key)
+        } catch (_: AEADBadTagException) {
+            // Ciphertext corrupted or encrypted with a different key.
             prefs.edit().remove(key).commit()
+            null
+        } catch (_: BadPaddingException) {
+            prefs.edit().remove(key).commit()
+            null
+        } catch (_: IllegalArgumentException) {
+            prefs.edit().remove(key).commit()
+            null
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                e is KeyPermanentlyInvalidatedException
+            ) {
+                prefs.edit().remove(key).commit()
+            }
+            // Do NOT delete stored session on transient Keystore errors
+            // (e.g. during Doze / locked-screen background wake).
             null
         }
     }

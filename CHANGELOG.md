@@ -10,7 +10,34 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
+## [2.0.3+24] — 2026-12-29
+
+**Git Tag:** [`v2.0.3`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.3) | **Verification:** `680` Flutter tests across `62` files (`69.32%` line coverage, `25,300/36,497`), `24` Kotlin JUnit, `15` Python CI tests, docs policy PASS | **Release APK:** `84,093,839` bytes (`sha256: d1ca0d34ea0b646c1cfcd10fa6d6dce7b7666bb4f8395ccd9edf288e4672bfd9`)
+
+### Fixed & Improved
+- **Playback Equalizer Crash Fix (`NullPointerException`):**
+  - Moved Android `Equalizer` and `LoudnessEnhancer` management into native `AudioEffectsManager.kt` and routed controls through `NativeAudioEffectsService` (reporting hardware EQ capabilities and safely binding in `attachSession`).
+  - Removed `AudioPipeline(androidAudioEffects: [AndroidEqualizer(), AndroidLoudnessEnhancer()])` from `AudioPlayerService._initAudioPlayer()` to eliminate `Equalizer.getNumberOfBands()` crashes on playback, and formatted global error SnackBars via `UserFriendlyError.format`.
+- **YouTube Music Session Stability (Auto Sign-Out Prevention):**
+  - Updated `SecureSessionStore.kt` to purge stored credentials only on real key corruption/invalidation exceptions rather than transient Keystore errors.
+  - Merged `accounts.youtube.com` cookies alongside `music.youtube.com` and `youtube.com` in `YouTubeLoginActivity.kt` and `YouTubeAuthService`.
+  - Fixed `isLoggedOutResponseContext` when `logged_in=1` is present, added silent `RotateCookies` / origin refresh recovery before throwing `isAuthExpired`, serialized startup cookie rotation before `_revalidateSession`, and stopped `checkIsPremium` 401 responses from signing out the `music.youtube.com` session.
+- **Unified YouTube Music Primary Search:**
+  - Removed the separate YouTube Music tab and unified `All / Songs / Artists / Albums` filters around `searchUnified()` / `parseUnifiedSearchResults()` (including Top Result artist fallback for embedded card-shelf songs), with deduplicated local library results and offline fallback.
+- **Faster Lyrics Sync & HTML Entity Decoding:**
+  - Parallelized `LyricsAggregatorService` providers and mirrors with a `4s` timeout, added duration/version scoring in `LrcLibService`, and decoded HTML entities (e.g., `&#x27;`) across synced, word-synced, and plain lyrics via `TtmlParser.decodeHtmlEntities`.
+  - Extracted `videoId` from `local_ytm_` and `ytm_` IDs in `LyricsRepository`, tightened `SmoothPlaybackPositionController` (`200ms` snap threshold, `75%` forward catch-up, stale jitter rejection), and updated `LyricsMotionEngine` with a `4s` auto-resume timer and `280ms` scroll animation.
+- **Centered Liquid Glass Account Switcher:**
+  - Converted `showYtmAccountQuickSheet` into a centered `showGeneralDialog(useRootNavigator: true)` wrapped in `GlassContainer`, floating cleanly above the MiniPlayer and bottom navigation bar with a live channel list, rescan button, close button, and non-truncating action buttons.
+- **Multi-Channel Scanning & Renamed Channel Deduplication:**
+  - Updated `getAccountChannels` to omit `X-Goog-PageId` and complement `music.youtube.com` with `www.youtube.com` `WEB` `account/accounts_list`, parsing `accountItem`, `accountItemRenderer`, and `brandAccountItem` entries and deriving Brand `pageId` from `dataSyncId`.
+  - Prevented duplicate phantom channels after a channel rename in `_reconcileActiveChannel` and `_mergeAccountChannels`, and refreshed stale `accountName`, `accountHandle`, and `avatarUrl` during startup `_revalidateSession` and manual rescan.
+
+---
+
 ## [2.0.2+23] — 2026-12-25
+
+**Git Tag:** [`v2.0.2`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.2) (`099cf2d`, `Android Release` [`#51754165628`](https://github.com/quocdv-cat/paws_music/actions/runs/51754165628)) | **CI:** `Android CI` [`#51754165539`](https://github.com/quocdv-cat/paws_music/actions/runs/51754165539) (`664` Flutter tests, `69.62%` coverage, `24` Kotlin JUnit, `15` Python CI tests), `Production Docs Policy` [`#51754165533`](https://github.com/quocdv-cat/paws_music/actions/runs/51754165533) | **CI Release APK:** `83,897,095` bytes (`sha256: 7469918f07e2089b8adf04aea342cf7273de15d4892daf32f4e6e4993283637a`)
 
 ### Fixed & Improved
 - **HD Square Offline Artwork (`1200×1200` via `WEB_REMIX`):**
@@ -28,6 +55,8 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ---
 
 ## [2.0.1+22] — 2026-12-25
+
+**Git Tag:** [`v2.0.1`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.1) (`26cdd3b`, `Android Release` [`#51738571321`](https://github.com/quocdv-cat/paws_music/actions/runs/51738571321) — *waiting*) | **CI:** `Android CI` [`#51738559321`](https://github.com/quocdv-cat/paws_music/actions/runs/51738559321), `Production Docs Policy` [`#51738559316`](https://github.com/quocdv-cat/paws_music/actions/runs/51738559316) | **Release APK:** `83,864,427` bytes
 
 ### Fixed & Improved
 - **PlayerScreen Centered Liquid Glass Dialogs & Controls:**
@@ -47,6 +76,8 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ---
 
 ## [2.0.0+21] — 2026-12-25
+
+**Git Tag:** [`v2.0.0`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.0) (`fb568fe`, `Android Release` [`#51708045772`](https://github.com/quocdv-cat/paws_music/actions/runs/51708045772)) | **CI:** `Android CI` [`#51708041261`](https://github.com/quocdv-cat/paws_music/actions/runs/51708041261), `Production Docs Policy` [`#51708041291`](https://github.com/quocdv-cat/paws_music/actions/runs/51708041291) | **CI Release APK:** `83,749,651` bytes
 
 ### Added
 - **Home / New / Radio Feed Synchronization (`v1.9.0`):**
@@ -84,6 +115,8 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [1.8.8+20] — 2026-12-23
 
+**Git Tag:** [`v1.8.8`](https://github.com/quocdv-cat/paws_music/releases/tag/v1.8.8) (`41510fd`, `Android Release` [`#51273591668`](https://github.com/quocdv-cat/paws_music/actions/runs/51273591668)) | **CI:** `Android CI` [`#51273551261`](https://github.com/quocdv-cat/paws_music/actions/runs/51273551261), `Production Docs Policy` [`#51273551130`](https://github.com/quocdv-cat/paws_music/actions/runs/51273551130) | **CI Release APK:** `81,782,380` bytes
+
 ### Added
 - **Wave 1 Audio, Lyrics & Playback Upgrades (clean-room inspired by Mochy-Music & MorpheApp):**
   - **Non-DRC Audio Prioritization:** Added `YouTubeMusicService.isDrcAudioFormat(...)` (`isDrc` flag + `xtags` markers) and `YouTubeBackend.setPreferNonDrcAudio(...)` so original non-DRC audio streams are preferred while gracefully falling back to DRC when needed.
@@ -103,6 +136,8 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ---
 
 ## [1.8.7+19] — 2026-12-20
+
+**Git Tag:** [`v1.8.7`](https://github.com/quocdv-cat/paws_music/releases/tag/v1.8.7) (`e3311e9`, `Android Release` [`#50615838060`](https://github.com/quocdv-cat/paws_music/actions/runs/50615838060)) | **CI:** `Android CI` [`#50614716306`](https://github.com/quocdv-cat/paws_music/actions/runs/50614716306), `Production Docs Policy` [`#50614716203`](https://github.com/quocdv-cat/paws_music/actions/runs/50614716203) | **CI Release APK:** `81,273,412` bytes
 
 ### Added
 - **Home Feed & Shell Navigation:**

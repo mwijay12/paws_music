@@ -566,8 +566,6 @@ void main() {
           tester.element(find.byType(SearchScreen)),
         );
         container.read(ytmSearchQueryProvider.notifier).setQuery('Lofi Beats');
-
-        await tester.tap(find.text('YouTube Music'));
         await tester.pumpAndSettle();
 
         final textField = tester.widget<TextField>(find.byType(TextField));

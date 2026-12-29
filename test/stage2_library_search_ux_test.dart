@@ -468,22 +468,16 @@ void main() {
           findsNothing,
         );
 
-        // Empty local results -> one-tap Search on YouTube Music button
+        // Empty results -> syncs ytmSearchQueryProvider without requiring a split YouTube Music tab
         await tester.enterText(find.byType(TextField), 'zzz_none');
         await tester.pump(const Duration(milliseconds: 350));
         await tester.pumpAndSettle();
 
-        final cta = find.byKey(const ValueKey('search_ytm_cta_button'));
-        expect(cta, findsOneWidget);
-        expect(find.text('Search on YouTube Music'), findsOneWidget);
-        expect(tester.getSize(cta).height, greaterThanOrEqualTo(48.0));
-
-        await tester.tap(cta);
-        await tester.pumpAndSettle();
         final container = ProviderScope.containerOf(
           tester.element(find.byType(SearchScreen)),
         );
         expect(container.read(ytmSearchQueryProvider), 'zzz_none');
+        expect(find.byKey(const ValueKey('search_ytm_cta_button')), findsNothing);
       },
     );
   });

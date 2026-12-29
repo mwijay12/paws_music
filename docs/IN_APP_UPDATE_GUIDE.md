@@ -1,7 +1,7 @@
 # In-App OTA Update & Signing Key Governance Guide — Paws Music
 
 **Application ID:** `com.example.paws_music` ([`ADR-001`](decisions/ADR-001-APPLICATION-IDENTITY.md))  
-**Current Version:** `2.0.2+23` (`OTA Stage 2 Active`, tag `v2.0.2`)  
+**Current Version:** `2.0.3+24` (`OTA Stage 2 Active`, tag `v2.0.3`)  
 **Distribution Channel:** GitHub Releases (`app-release.apk`, split-ABI APKs, `app-release.aab`) + [`update/manifest.json`](../update/manifest.json)
 
 ---
@@ -45,26 +45,26 @@ Per [`ADR-001`](decisions/ADR-001-APPLICATION-IDENTITY.md) (Option A), Paws Musi
 | :--- | :--- | :--- |
 | **`applicationId`** | `com.example.paws_music` | Requires globally unique reverse-DNS ID (Play rejects `com.example.*`) |
 | **`REQUEST_INSTALL_PACKAGES`** | Declared in `AndroidManifest.xml` to launch `FileProvider` APK installs | Heavily restricted by Google Play Device/Network Abuse policy; self-updating APKs are rejected |
-| **Update Delivery** | Ed25519 manifest (`update/manifest.json`) + `app-release.apk` (`79,461,832` bytes / `~79.5 MB` in `v1.8.6`) | Google Play App Bundle (`app-release.aab`) delivery & Play In-App Updates |
+| **Update Delivery** | Ed25519 manifest (`update/manifest.json`) + `app-release.apk` (`83,897,095` bytes / `~80.0 MiB` in CI release `v2.0.2`, plus split-ABI APKs) | Google Play App Bundle (`app-release.aab`) delivery & Play In-App Updates |
 | **Upgrade Continuity** | Enforced by Android `PackageManager` + `MainActivity.verifyApkInternal` (`pkgMatches` & cert SHA-256 equality) | Managed by Play App Signing key; cannot cross-install between `com.example.*` and a new ID |
 
 ---
 
 ## 3. Manifest Schema (`schemaVersion: 1`) & Canonical Payload
 
-Current schema in [`update/manifest.json`](../update/manifest.json) (live `v1.8.6+18` structure):
+Current schema in [`update/manifest.json`](../update/manifest.json) (CI release `v2.0.2+23` structure; values must always match the published GitHub Release `SHA256SUMS.txt`):
 
 ```json
 {
   "schemaVersion": 1,
-  "versionCode": 18,
-  "versionName": "1.8.6",
+  "versionCode": 23,
+  "versionName": "2.0.2",
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v1.8.6/app-release.apk",
-  "sha256": "<64_HEX_CHARACTERS>",
-  "fileSize": 79461832,
-  "releaseDate": "2026-12-13",
-  "expiresAt": "2027-03-13T00:00:00Z",
+  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.2/app-release.apk",
+  "sha256": "<64_HEX_CHARACTERS_FROM_CI_SHA256SUMS>",
+  "fileSize": 83897095,
+  "releaseDate": "2026-12-25",
+  "expiresAt": "2027-03-25T00:00:00Z",
   "changelog": [
     "Release summary item 1"
   ],
@@ -73,6 +73,9 @@ Current schema in [`update/manifest.json`](../update/manifest.json) (live `v1.8.
   "manifestSignature": "<BASE64_64_BYTE_ED25519_SIGNATURE>"
 }
 ```
+
+> [!WARNING]
+> **Operational Guardrail — Sign Only From the Final CI Release APK:** Always compute `sha256` and `fileSize` from the **final CI-built** GitHub Release `app-release.apk` (`SHA256SUMS.txt`), **never** from a pre-push local build. Pre-push local signing can cause byte-level differences (e.g., 100-byte mismatch) that trigger `checksumMismatch` for live OTA clients.
 
 ### Canonical Signature Payload (`OtaCanonicalPayload`)
 - **Domain Prefix:** `PAWS_MUSIC_OTA_MANIFEST_V1\n`
