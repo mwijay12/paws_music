@@ -10,6 +10,18 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
+## [2.0.4+4025] — 2026-12-29
+
+**Git Tag:** [`v2.0.4`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.4) | **Release APK:** `84,093,843` bytes (`versionCode=4025`, `sha256: d566cf157b498a6f9cb49249fde4e63149ccb536026749ee06e94caff9bdf46e`)
+
+### Fixed
+- **Unified `versionCode = 4025` Across Universal & Split-ABI APKs (`INSTALL_FAILED_VERSION_DOWNGRADE` Hotfix):**
+  - Previously, Flutter's `--split-per-abi` added ABI offsets (`+1000` `armeabi-v7a`, `+2000` `arm64-v8a`, `+4000` `x86_64`), so `v2.0.3` shipped `app-arm64-v8a-release.apk` with `versionCode=2024` and `app-x86_64-release.apk` with `versionCode=4024` while universal `app-release.apk` carried `versionCode=24`. Installing the universal APK over any prior split-ABI install (`v2.0.0–v2.0.3`) failed on Android with *"Ứng dụng chưa được cài đặt"*.
+  - Overrode `output.versionCodeOverride` in `android/app/build.gradle.kts` back to `mergedFlavor.versionCode` for all outputs and added an `aapt2 dump badging` parity guard in `.github/workflows/android-release.yml`.
+  - Jumped build number to `4025` (`> 4024`) so every existing user — universal (`<= 24`), `armeabi-v7a` (`<= 1024`), `arm64-v8a` (`<= 2024`), or `x86_64` (`<= 4024`) — upgrades **in-place seamlessly** via either GitHub Release APK or Ed25519 OTA without uninstalling.
+
+---
+
 ## [2.0.3+24] — 2026-12-29
 
 **Git Tag:** [`v2.0.3`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.3) (`e8e2a2f`, `Android Release` [`#52447616261`](https://github.com/quocdv-cat/paws_music/actions/runs/52447616261)) | **CI:** `Android CI` [`#52447607319`](https://github.com/quocdv-cat/paws_music/actions/runs/52447607319) (`680` Flutter tests, `69.32%` local coverage, `24` Kotlin JUnit, `15` Python CI tests), `Production Docs Policy` [`#52447607333`](https://github.com/quocdv-cat/paws_music/actions/runs/52447607333) | **CI Release APK:** `84,093,739` bytes (`sha256: 9c8f88f8a54ddcc69953f22211bedc74c2439e04ef25bc6a0311ae90182ef059`)

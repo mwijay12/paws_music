@@ -1,7 +1,7 @@
 # In-App OTA Update & Signing Key Governance Guide — Paws Music
 
 **Application ID:** `com.example.paws_music` ([`ADR-001`](decisions/ADR-001-APPLICATION-IDENTITY.md))  
-**Current Version:** `2.0.3+24` (`OTA Stage 2 Active`, tag `v2.0.3`)  
+**Current Version:** `2.0.4+4025` (`OTA Stage 2 Active`, tag `v2.0.4`)  
 **Distribution Channel:** GitHub Releases (`app-release.apk`, split-ABI APKs, `app-release.aab`) + [`update/manifest.json`](../update/manifest.json)
 
 ---
@@ -45,24 +45,24 @@ Per [`ADR-001`](decisions/ADR-001-APPLICATION-IDENTITY.md) (Option A), Paws Musi
 | :--- | :--- | :--- |
 | **`applicationId`** | `com.example.paws_music` | Requires globally unique reverse-DNS ID (Play rejects `com.example.*`) |
 | **`REQUEST_INSTALL_PACKAGES`** | Declared in `AndroidManifest.xml` to launch `FileProvider` APK installs | Heavily restricted by Google Play Device/Network Abuse policy; self-updating APKs are rejected |
-| **Update Delivery** | Ed25519 manifest (`update/manifest.json`) + `app-release.apk` (`84,093,739` bytes / `~80.2 MiB` in CI release `v2.0.3`, plus split-ABI APKs with unified `versionCode`) | Google Play App Bundle (`app-release.aab`) delivery & Play In-App Updates |
+| **Update Delivery** | Ed25519 manifest (`update/manifest.json`) + `app-release.apk` (`84,093,843` bytes / `~80.2 MiB` in `v2.0.4+4025`, plus split-ABI APKs with unified `versionCode=4025`) | Google Play App Bundle (`app-release.aab`) delivery & Play In-App Updates |
 | **Upgrade Continuity** | Enforced by Android `PackageManager` + `MainActivity.verifyApkInternal` (`pkgMatches` & cert SHA-256 equality) | Managed by Play App Signing key; cannot cross-install between `com.example.*` and a new ID |
 
 ---
 
 ## 3. Manifest Schema (`schemaVersion: 1`) & Canonical Payload
 
-Current schema in [`update/manifest.json`](../update/manifest.json) (CI release `v2.0.3+24` structure; values must always match the published GitHub Release `SHA256SUMS.txt`):
+Current schema in [`update/manifest.json`](../update/manifest.json) (CI release `v2.0.4+4025` structure; values must always match the published GitHub Release `SHA256SUMS.txt`):
 
 ```json
 {
   "schemaVersion": 1,
-  "versionCode": 24,
-  "versionName": "2.0.3",
+  "versionCode": 4025,
+  "versionName": "2.0.4",
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.3/app-release.apk",
+  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.4/app-release.apk",
   "sha256": "<64_HEX_CHARACTERS_FROM_CI_SHA256SUMS>",
-  "fileSize": 84093739,
+  "fileSize": 84093843,
   "releaseDate": "2026-12-29",
   "expiresAt": "2027-03-29T00:00:00Z",
   "changelog": [
