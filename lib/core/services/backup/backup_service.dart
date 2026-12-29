@@ -307,7 +307,9 @@ class BackupService {
     if (lyricsDir != null) {
       for (final song in songs) {
         if (lyricsMap.length >= maxBackupLyricsEntries) break;
-        if (song.filePath.isEmpty || lyricsMap.containsKey(song.filePath)) {
+        if (song.filePath.isEmpty ||
+            lyricsMap.containsKey(song.filePath) ||
+            !_isSafeLyricsSongId(song.id)) {
           continue;
         }
         final lrcFile = File(p.join(lyricsDir.path, '${song.id}.lrc'));
@@ -343,9 +345,9 @@ class BackupService {
     final dir = await _documentsDirProvider();
     final ts = DateTime.now().millisecondsSinceEpoch;
     final file = File(p.join(dir.path, 'paws_music_backup_$ts.json'));
-    await file.writeAsString(
+    await _writeFileAtomically(
+      file,
       const JsonEncoder.withIndent('  ').convert(payload),
-      flush: true,
     );
 
     await _cleanupOldBackupFiles(dir, keepFile: file.path);
@@ -434,6 +436,7 @@ class BackupService {
           await (_database.update(_database.musicSongs)
                 ..where((t) => t.id.equals(song.id)))
               .write(const MusicSongsCompanion(isFavorite: Value(true)));
+          songByPath[path] = song.copyWith(isFavorite: true);
           favoritesRestored++;
         }
       }
@@ -444,7 +447,8 @@ class BackupService {
         if (statItem is! Map<String, dynamic>) continue;
         final fp = statItem['filePath'] as String?;
         if (fp == null || fp.isEmpty) continue;
-        final song = songByPath[fp.toLowerCase()];
+        final key = fp.toLowerCase();
+        final song = songByPath[key];
         if (song == null) continue;
 
         final restoredPlayCount = (statItem['playCount'] as num?)?.toInt() ?? 0;
@@ -452,15 +456,24 @@ class BackupService {
         final restoredLastPlayed = statItem['lastPlayed'] is String
             ? DateTime.tryParse(statItem['lastPlayed'] as String)
             : null;
+        final restoredDateAdded = statItem['dateAdded'] is String
+            ? DateTime.tryParse(statItem['dateAdded'] as String)
+            : null;
 
         final mergedPlayCount = math.max(song.playCount, restoredPlayCount);
-        final mergedFavorite = song.isFavorite || restoredIsFavorite;
+        final mergedFavorite = song.isFavorite ||
+            restoredFavoriteIds.contains(song.id) ||
+            restoredIsFavorite;
         DateTime? mergedLastPlayed = song.lastPlayed;
         if (restoredLastPlayed != null &&
             (mergedLastPlayed == null ||
                 restoredLastPlayed.isAfter(mergedLastPlayed))) {
           mergedLastPlayed = restoredLastPlayed;
         }
+        final mergedDateAdded = restoredDateAdded != null &&
+                restoredDateAdded.isBefore(song.dateAdded)
+            ? restoredDateAdded
+            : song.dateAdded;
 
         await (_database.update(_database.musicSongs)
               ..where((t) => t.id.equals(song.id)))
@@ -469,7 +482,14 @@ class BackupService {
             playCount: Value(mergedPlayCount),
             isFavorite: Value(mergedFavorite),
             lastPlayed: Value(mergedLastPlayed),
+            dateAdded: Value(mergedDateAdded),
           ),
+        );
+        songByPath[key] = song.copyWith(
+          playCount: mergedPlayCount,
+          isFavorite: mergedFavorite,
+          lastPlayed: Value(mergedLastPlayed),
+          dateAdded: mergedDateAdded,
         );
 
         if (restoredIsFavorite && restoredFavoriteIds.add(song.id)) {

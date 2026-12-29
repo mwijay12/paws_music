@@ -15,10 +15,17 @@ abstract class AndroidUpdateBridge {
 }
 
 class MethodChannelAndroidUpdateBridge implements AndroidUpdateBridge {
+  const MethodChannelAndroidUpdateBridge({
+    @visibleForTesting this.isAndroidOverride,
+  });
+
   static const MethodChannel _channel =
       MethodChannel('com.example.paws_music/app_updater');
 
-  bool get _isAndroid => !kIsWeb && Platform.isAndroid;
+  @visibleForTesting
+  final bool? isAndroidOverride;
+
+  bool get _isAndroid => isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
 
   @override
   Future<AppVersionInfo> getAppInfo() async {
