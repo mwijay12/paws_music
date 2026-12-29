@@ -287,6 +287,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     final isVi = strings.language == AppLanguage.vi;
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -389,6 +390,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     HapticFeedback.mediumImpact();
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.only(bottom: 12),
@@ -468,6 +470,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       builder: (ctx) => Consumer(
         builder: (ctx, sheetRef, _) {
@@ -663,6 +666,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   Future<void> _showAddActionSheet(AppStrings strings) async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.only(bottom: 12),
@@ -741,6 +745,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   void _showSortSheet(AppStrings strings) {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -798,6 +803,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   void _openYtmArtistSheet(String artistName, List<Song> tracks) {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
@@ -2144,7 +2150,7 @@ class _SubSongListPage extends ConsumerWidget {
               return EmptyStateView.library(strings: strings, onAction: null);
             }
             return ListView.builder(
-              padding: const EdgeInsets.only(bottom: 32),
+              padding: const EdgeInsets.only(bottom: 185),
               itemCount: list.length,
               itemBuilder: (_, index) {
                 final song = list[index];
@@ -2263,7 +2269,7 @@ class _SubSongListPage extends ConsumerWidget {
           return false;
         },
         child: ListView.builder(
-          padding: const EdgeInsets.only(bottom: 32),
+          padding: const EdgeInsets.only(bottom: 185),
           itemCount: list.length + (paginatedState.isLoadingMore ? 1 : 0),
           itemBuilder: (_, index) {
             if (index >= list.length) {

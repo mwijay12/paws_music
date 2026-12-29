@@ -227,15 +227,15 @@ class SongRepository {
         ascending: ascending,
       );
     }
-    final pattern = '%$trimmed%';
+    final pattern = escapeLikePattern(trimmed);
     final safeOffset = offset < 0 ? 0 : offset;
     final mode = ascending ? OrderingMode.asc : OrderingMode.desc;
 
     final rows = await (database.select(database.musicSongs)
           ..where((tbl) =>
-              tbl.title.like(pattern) |
-              tbl.artist.like(pattern) |
-              tbl.album.like(pattern))
+              tbl.title.like(pattern, escapeChar: r'\') |
+              tbl.artist.like(pattern, escapeChar: r'\') |
+              tbl.album.like(pattern, escapeChar: r'\'))
           ..orderBy([
             (tbl) => switch (sortBy) {
                   'dateAdded' ||
