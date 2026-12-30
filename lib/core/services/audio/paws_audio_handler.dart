@@ -45,7 +45,7 @@ class PawsMediaSessionService {
   PawsMediaSessionService._();
 
   static const String notificationChannelId = 'com.paws_music.channel.audio';
-  static const String notificationChannelName = 'Audentic Playback';
+  static const String notificationChannelName = 'Audenic Music Playback';
   static const String notificationChannelDescription =
       'Music playback, lock screen, and Bluetooth media controls';
   static const Color notificationAccentColor = Color(0xFF65E9D4);

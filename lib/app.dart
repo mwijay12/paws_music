@@ -500,7 +500,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
               : AppTheme.buildDarkTheme(seedColor: dynamicSeed));
 
     return MaterialApp.router(
-      title: 'Audentic',
+      title: 'Audenic Music',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: _scaffoldMessengerKey,
       theme: lightTheme,

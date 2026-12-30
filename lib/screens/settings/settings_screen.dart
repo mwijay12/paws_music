@@ -1025,7 +1025,7 @@ class SettingsScreen extends ConsumerWidget {
             ),
             subtitle: Text(
               strings.language == AppLanguage.vi
-                  ? 'Đồng bộ màu nhấn theo hình nền trên Android 12+. Tự động dùng màu tím Audentic trên phiên bản cũ hơn.'
+                  ? 'Đồng bộ màu nhấn theo hình nền trên Android 12+. Tự động dùng màu tím Audenic trên phiên bản cũ hơn.'
                   : 'Match accent colors to your wallpaper on Android 12+. Falls back to Audenic Music violet on older Android versions.',
             ),
             value: ref.watch(useDynamicColorProvider).value ?? true,
@@ -3227,7 +3227,7 @@ class _CrashReportsTile extends StatelessWidget {
       title: strings.crashReportsTitle,
       emptyText: strings.crashReportsEmpty,
       clearedText: strings.crashReportsCleared,
-      shareSubject: 'Audentic Crash Reports',
+      shareSubject: 'Audenic Music Crash Reports',
       strings: strings,
       readLogs: () => CrashReporter.instance.readCrashLogs(),
       getSizeBytes: () => CrashReporter.instance.getCrashLogSizeBytes(),
@@ -3260,7 +3260,7 @@ class _DiagnosticLogsTile extends StatelessWidget {
       title: strings.diagnosticLogsTitle,
       emptyText: strings.diagnosticLogsEmpty,
       clearedText: strings.diagnosticLogsCleared,
-      shareSubject: 'Audentic Diagnostic Logs',
+      shareSubject: 'Audenic Music Diagnostic Logs',
       strings: strings,
       readLogs: () => AppLogger.instance.readLogs(),
       getSizeBytes: () => AppLogger.instance.getLogSizeBytes(),

@@ -705,8 +705,8 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
             const SizedBox(height: 6),
             Text(
               isVi
-                  ? 'Khám phá hơn 30.000 đài trên toàn thế giới với Audentic — Tanzania, pop, jazz, tin tức & hơn nữa. Không cần tài khoản, không quảng cáo.'
-                  : 'Explore 30,000+ stations worldwide with Audentic — Tanzania, pop, jazz, news & more. No account, no ads.',
+                  ? 'Khám phá hơn 30.000 đài trên toàn thế giới với Audenic Music — Tanzania, pop, jazz, tin tức & hơn nữa. Không cần tài khoản, không quảng cáo.'
+                  : 'Explore 30,000+ stations worldwide with Audenic Music — Tanzania, pop, jazz, news & more. No account, no ads.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: Colors.white.withValues(alpha: 0.92),
               ),
@@ -1147,8 +1147,8 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
                         ? 'Radio trực tuyến không khả dụng'
                         : 'Online radio unavailable',
                     message: isVi
-                        ? 'Không thể kết nối tới Radio Browser. Kiểm tra kết nối và thử lại — Audentic Picks ở dưới vẫn phát offline.'
-                        : 'Could not reach the Radio Browser index. Check your connection and try again — Audentic Picks below still play.',
+                        ? 'Không thể kết nối tới Radio Browser. Kiểm tra kết nối và thử lại — Audenic Picks ở dưới vẫn phát offline.'
+                        : 'Could not reach the Radio Browser index. Check your connection and try again — Audenic Picks below still play.',
                     retryLabel: strings.retry,
                     onRetry: () =>
                         ref.invalidate(onlineStationsProvider(_onlineQuery)),
