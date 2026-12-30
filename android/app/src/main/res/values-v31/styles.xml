@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 12+ SplashScreen API: show the Audentic mark on the same
-         OLED-dark background the Flutter splash uses, so the system
-         splash hands over seamlessly with no flash or jump. -->
-    <style name="LaunchTheme" parent="android:Theme.SplashScreen">
-        <item name="android:windowSplashScreenBackground">#0A0A0D</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">#0A0A0D</item>
+    <!-- Android 12+ SplashScreen (androidx.core:core-splashscreen compat):
+         the parent Theme.SplashScreen and the unprefixed
+         windowSplashScreen*/postSplashScreenTheme attributes come from
+         the compat library — framework android:Theme.SplashScreen does
+         not resolve under AAPT linking here. Shows the Audentic mark on
+         the same OLED-dark background the Flutter splash uses, then
+         hands over to NormalTheme (Flutter embedding also switches to
+         NormalTheme after the first frame). -->
+    <style name="LaunchTheme" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#0A0A0D</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">#0A0A0D</item>
         <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="postSplashScreenTheme">@style/NormalTheme</item>
     </style>
 </resources>

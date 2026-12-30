@@ -193,6 +193,11 @@ flutter {
 }
 
 dependencies {
+    // Android 12+ splash screen (values-v31 LaunchTheme parent
+    // Theme.SplashScreen comes from this compat library — the
+    // framework android:Theme.SplashScreen parent does not resolve
+    // in AAPT linking for this module).
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.javascriptengine:javascriptengine:1.1.1")
     testImplementation("junit:junit:4.13.2")
 }
