@@ -64,7 +64,7 @@ jobs:
           if [ "$rc" -ne 0 ]; then
             # Surface analyzer findings as GitHub annotations so they are
             # visible in the PR/run UI without opening raw logs.
-            grep -E "^[[:space:]]*(error|warning) •" /tmp/flutter-analyze.log \
+            grep -E "^[[:space:]]*(error|warning|info) •" /tmp/flutter-analyze.log \
               | while IFS= read -r line; do echo "::error::$line"; done
             {
               echo "## Flutter analyze failed (exit $rc)"

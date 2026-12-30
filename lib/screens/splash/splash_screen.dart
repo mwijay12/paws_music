@@ -465,7 +465,6 @@ class _SplashScreenState extends State<SplashScreen>
                         if (_premiumMotion) _buildRings(theme),
                         AnimatedBuilder(
                           animation: _pulse,
-                          child: logo,
                           builder: (context, child) {
                             final pulseScale = _premiumMotion
                                 ? 1 + (0.035 * _pulse.value)
@@ -481,6 +480,7 @@ class _SplashScreenState extends State<SplashScreen>
                               ),
                             );
                           },
+                          child: logo,
                         ),
                       ],
                     ),
