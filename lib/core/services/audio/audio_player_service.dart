@@ -388,6 +388,40 @@ class AudioPlayerService {
       _handleAudioInterruption(event);
 
   @visibleForTesting
+  Future<void> handleBecomingNoisyForTest() => _handleBecomingNoisy();
+
+  @visibleForTesting
+  bool get wasPlayingBeforeInterruptionForTest => _wasPlayingBeforeInterruption;
+
+  @visibleForTesting
+  bool get isLoadingSourceForTest => _isLoadingSource;
+
+  @visibleForTesting
+  bool get idleRestoreLoadInFlightForTest => _idleRestoreLoadInFlight;
+
+  @visibleForTesting
+  bool get playRequestedWhileLoadingForTest => _playRequestedWhileLoading;
+
+  @visibleForTesting
+  int? get pendingRestorePositionMsForTest => _pendingRestorePositionMs;
+
+  @visibleForTesting
+  Future<void> waitForDuckRampForTest() async {
+    final pending = _duckRampCompleter;
+    if (pending != null) {
+      await pending.future;
+    }
+  }
+
+  @visibleForTesting
+  Future<void> waitForCrossfadeForTest() async {
+    final pending = _crossfadeTimerCompleter;
+    if (pending != null) {
+      await pending.future;
+    }
+  }
+
+  @visibleForTesting
   Future<bool> rampDuckEnvelopeForTest({
     required double target,
     Duration duration = duckRampDuration,
@@ -1039,7 +1073,7 @@ class AudioPlayerService {
         _subscriptions.add(
           session.becomingNoisyEventStream.listen(
             (_) {
-              unawaited(pause());
+              unawaited(_handleBecomingNoisy());
             },
             onError: (Object error, StackTrace stackTrace) {
               unawaited(
@@ -1256,9 +1290,6 @@ class AudioPlayerService {
       final t = (step / safeSteps).clamp(0.0, 1.0);
       final eased = 0.5 - 0.5 * math.cos(math.pi * t);
       _duckEnvelope = (safeFrom + (safeTo - safeFrom) * eased).clamp(0.0, 1.0);
-      if (!_isSleepFading) {
-        unawaited(_applyEffectiveVolumeAndLoudness());
-      }
 
       if (step >= safeSteps) {
         _duckEnvelope = safeTo;
@@ -1269,14 +1300,29 @@ class AudioPlayerService {
         if (identical(_duckRampCompleter, completer)) {
           _duckRampCompleter = null;
         }
-        if (!completer.isCompleted) {
-          completer.complete();
-        }
+        unawaited(() async {
+          if (!_isSleepFading && !_isDisposed && gen == _duckRampGeneration) {
+            await _applyEffectiveVolumeAndLoudness();
+          }
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
+        }());
+        return;
+      }
+
+      if (!_isSleepFading) {
+        unawaited(_applyEffectiveVolumeAndLoudness());
       }
     });
 
     await completer.future;
     return !_isDisposed && gen == _duckRampGeneration;
+  }
+
+  Future<void> _handleBecomingNoisy() async {
+    if (_isDisposed) return;
+    await pause();
   }
 
   void _handleAudioInterruption(AudioInterruptionEvent event) {
@@ -1289,12 +1335,21 @@ class AudioPlayerService {
             unawaited(_rampDuckEnvelope(target: duckedEnvelopeTarget));
           }
         case AudioInterruptionType.pause:
-        case AudioInterruptionType.unknown:
-          if (_stateController.value.isPlaying) {
+          if (_stateController.value.isPlaying ||
+              _isTransitioningTrack ||
+              _playRequestedWhileLoading) {
             _wasPlayingBeforeInterruption = true;
             unawaited(_pauseForInterruption());
-          } else {
-            _wasPlayingBeforeInterruption = false;
+          }
+        case AudioInterruptionType.unknown:
+          // Permanent audio focus loss (Android AUDIOFOCUS_LOSS): pause
+          // cleanly and never auto-resume if AUDIOFOCUS_GAIN later arrives.
+          _wasPlayingBeforeInterruption = false;
+          if (_stateController.value.isPlaying ||
+              _isTransitioningTrack ||
+              _playRequestedWhileLoading ||
+              _isDucking) {
+            unawaited(_pauseForInterruption());
           }
       }
     } else {
@@ -1331,6 +1386,10 @@ class AudioPlayerService {
     try {
       await _player.pause();
     } catch (_) {}
+    final s = _stateController.value;
+    if (s.isPlaying || s.isTransitioningTrack) {
+      _emitState(s.copyWith(isPlaying: false, isTransitioningTrack: false));
+    }
     unawaited(_persistSavedWasPlaying(false));
   }
 
@@ -1663,25 +1722,34 @@ class AudioPlayerService {
       final pendingPosMs = _pendingRestorePositionMs;
       _pendingRestorePositionMs = null;
       final retryIndex = s.currentIndex.clamp(0, _queue.length - 1);
+      final targetSongId = _queue[retryIndex].id;
       _idleRestoreLoadInFlight = true;
       try {
         await _loadIndex(retryIndex);
-      } finally {
-        _idleRestoreLoadInFlight = false;
-      }
-      if (interruptGen != _playbackInterruptGeneration ||
-          _isDisposed ||
-          _queue.isEmpty ||
-          _stateController.value.lastError != null) {
-        return;
-      }
-      if (pendingPosMs != null && pendingPosMs > 0) {
-        await seek(Duration(milliseconds: pendingPosMs));
         if (interruptGen != _playbackInterruptGeneration ||
             _isDisposed ||
-            _queue.isEmpty) {
+            _queue.isEmpty ||
+            _stateController.value.lastError != null) {
+          if (!_isDisposed &&
+              pendingPosMs != null &&
+              pendingPosMs > 0 &&
+              _pendingRestorePositionMs == null &&
+              _player.processingState == ProcessingState.idle &&
+              _stateController.value.currentSong?.id == targetSongId) {
+            _pendingRestorePositionMs = pendingPosMs;
+          }
           return;
         }
+        if (pendingPosMs != null && pendingPosMs > 0) {
+          await seek(Duration(milliseconds: pendingPosMs));
+          if (interruptGen != _playbackInterruptGeneration ||
+              _isDisposed ||
+              _queue.isEmpty) {
+            return;
+          }
+        }
+      } finally {
+        _idleRestoreLoadInFlight = false;
       }
     } else if (s.currentSong != null &&
         _player.processingState == ProcessingState.completed &&
@@ -1707,6 +1775,9 @@ class AudioPlayerService {
           _isDisposed ||
           _queue.isEmpty) {
         await _persistSavedWasPlaying(false);
+        return;
+      }
+      if (_player.playing && _stateController.value.isPlaying) {
         return;
       }
       _recordLocalPlaybackActivity(forcePersist: true);
@@ -1801,7 +1872,10 @@ class AudioPlayerService {
   }
 
   Future<void> seek(Duration position) async {
-    final dur = _player.duration ?? _stateController.value.duration;
+    final playerDur = _player.duration;
+    final dur = (playerDur != null && playerDur > Duration.zero)
+        ? playerDur
+        : _stateController.value.duration;
     final clamped = position < Duration.zero
         ? Duration.zero
         : (dur > Duration.zero && position > dur ? dur : position);
@@ -2602,10 +2676,13 @@ class AudioPlayerService {
       final wasPlaying = _stateController.value.isPlaying;
       final transitionToken = wasPlaying ? _beginTrackTransition() : null;
       _emitState(
-        _stateController.value.copyWith(queue: List.unmodifiable(_queue)),
+        _stateController.value.copyWith(
+          queue: List.unmodifiable(_queue),
+          currentIndex: nextIdx,
+          currentSong: _queue[nextIdx],
+        ),
       );
       await _saveQueueState(immediate: true);
-      _updateState();
       try {
         await _loadIndex(nextIdx);
         if (callToken != _queueCallSeq || _queue.isEmpty || _isDisposed) return;
@@ -3943,17 +4020,31 @@ class AudioPlayerService {
         0.0,
         1.0,
       );
-      unawaited(_applyEffectiveVolumeAndLoudness());
 
       if (step >= safeSteps) {
+        _crossfadeEnvelope = safeTo;
         timer.cancel();
         if (identical(_crossfadeTimer, timer)) {
           _crossfadeTimer = null;
         }
-        if (!completer.isCompleted) {
-          completer.complete();
+        if (identical(_crossfadeTimerCompleter, completer)) {
+          _crossfadeTimerCompleter = null;
         }
+        unawaited(() async {
+          if (!_isDisposed &&
+              !_isSleepFading &&
+              crossfadeGen == _crossfadeGeneration &&
+              loadGen == _loadGeneration) {
+            await _applyEffectiveVolumeAndLoudness();
+          }
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
+        }());
+        return;
       }
+
+      unawaited(_applyEffectiveVolumeAndLoudness());
     });
 
     await completer.future;

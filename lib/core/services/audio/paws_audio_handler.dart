@@ -57,6 +57,16 @@ class PawsMediaSessionService {
   @visibleForTesting
   static Future<PawsAudioHandler> Function()? initForTesting;
 
+  @visibleForTesting
+  static Future<void> resetForTesting() async {
+    final existing = _handler;
+    _handler = null;
+    _pendingBrowseDelegate = null;
+    _initFuture = null;
+    initForTesting = null;
+    await existing?.dispose();
+  }
+
   static PawsAudioHandler? get handler => _handler;
   static bool get isInitialized => _handler != null;
 
@@ -100,7 +110,12 @@ class PawsMediaSessionService {
   }) async {
     final testInitializer = initForTesting;
     if (testInitializer != null) {
-      _handler = await testInitializer();
+      final handler = await testInitializer();
+      _handler = handler;
+      final pendingDelegate = _pendingBrowseDelegate;
+      if (pendingDelegate != null) {
+        handler.setBrowseDelegate(pendingDelegate);
+      }
       return;
     }
     if (Platform.environment.containsKey('FLUTTER_TEST')) {
@@ -109,7 +124,7 @@ class PawsMediaSessionService {
     try {
       final service = playerService ?? AudioPlayerService.instance;
       final resolver = artworkResolver ?? NotificationArtworkResolver.instance;
-      _handler = await AudioService.init(
+      final handler = await AudioService.init(
         builder: () => PawsAudioHandler(
           playerService: service,
           artworkResolver: resolver,
@@ -131,6 +146,11 @@ class PawsMediaSessionService {
           rewindInterval: Duration(seconds: 10),
         ),
       );
+      _handler = handler;
+      final pendingDelegate = _pendingBrowseDelegate;
+      if (pendingDelegate != null) {
+        handler.setBrowseDelegate(pendingDelegate);
+      }
     } catch (e, st) {
       unawaited(
         AppLogger.e(
@@ -282,7 +302,9 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     final current = playbackState.valueOrNull ?? PlaybackState();
     if (!_lastNotificationVisible &&
         current.processingState == AudioProcessingState.idle &&
-        !current.playing) {
+        !current.playing &&
+        current.controls.isEmpty &&
+        current.systemActions.isEmpty) {
       return;
     }
     _lastNotificationVisible = false;
@@ -397,38 +419,49 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     required MediaItem baseItem,
     required int requestGen,
   }) async {
-    final resolved = await _artworkResolver.resolve(song);
-    if (_disposed ||
-        requestGen != _artworkRequestGen ||
-        !_enableNotification ||
-        _playerService.currentState.currentSong?.id != song.id) {
-      return;
+    try {
+      final resolved = await _artworkResolver.resolve(song);
+      if (_disposed ||
+          requestGen != _artworkRequestGen ||
+          !_enableNotification ||
+          _playerService.currentState.currentSong?.id != song.id) {
+        return;
+      }
+
+      final currentArtUri = mediaItem.valueOrNull?.artUri;
+      final currentExtras = mediaItem.valueOrNull?.extras;
+      final nextExtras = resolved.extras.isNotEmpty ? resolved.extras : null;
+      if (currentArtUri == resolved.artUri &&
+          _mapsEqual(currentExtras, nextExtras)) {
+        return;
+      }
+
+      final effectiveArtist =
+          (_liveLyricSongId == song.id && _liveLyricLine != null)
+          ? _liveLyricLine
+          : baseItem.artist;
+
+      mediaItem.add(
+        MediaItem(
+          id: baseItem.id,
+          title: baseItem.title,
+          artist: effectiveArtist,
+          album: baseItem.album,
+          duration: baseItem.duration,
+          artUri: resolved.artUri,
+          extras: nextExtras,
+        ),
+      );
+    } catch (error, stackTrace) {
+      unawaited(
+        AppLogger.e(
+          'resolveArtwork failed',
+          tag: 'PawsAudioHandler',
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
     }
-
-    final currentArtUri = mediaItem.valueOrNull?.artUri;
-    final currentExtras = mediaItem.valueOrNull?.extras;
-    final nextExtras = resolved.extras.isNotEmpty ? resolved.extras : null;
-    if (currentArtUri == resolved.artUri &&
-        _mapsEqual(currentExtras, nextExtras)) {
-      return;
-    }
-
-    final effectiveArtist =
-        (_liveLyricSongId == song.id && _liveLyricLine != null)
-        ? _liveLyricLine
-        : baseItem.artist;
-
-    mediaItem.add(
-      MediaItem(
-        id: baseItem.id,
-        title: baseItem.title,
-        artist: effectiveArtist,
-        album: baseItem.album,
-        duration: baseItem.duration,
-        artUri: resolved.artUri,
-        extras: nextExtras,
-      ),
-    );
   }
 
   // ==================== Opt-In Live Lyrics in Notification ====================
@@ -1049,17 +1082,159 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
   });
 
-  @override
-  Future<void> fastForward() => _seekByOffset(fastForwardInterval);
-
-  @override
-  Future<void> rewind() => _seekByOffset(-rewindInterval);
-
-  Future<void> _seekByOffset(Duration offset) async {
-    final s = _playerService.currentState;
-    if (s.currentSong == null) return;
-    await seek(s.position + offset);
+  String _extractSongId(String mediaId) {
+    if (!mediaId.startsWith(browseTrackPrefix)) {
+      return mediaId;
+    }
+    final rest = mediaId.substring(browseTrackPrefix.length);
+    if (rest.startsWith('playlist:')) {
+      final parts = rest.split(':');
+      if (parts.length >= 3) {
+        return parts.sublist(2).join(':');
+      }
+    } else {
+      final sep = rest.indexOf(':');
+      if (sep > 0) {
+        return rest.substring(sep + 1);
+      }
+    }
+    return mediaId;
   }
+
+  Future<Song?> _resolveSongByMediaId(String mediaId) async {
+    final songId = _extractSongId(mediaId);
+    for (final s in _playerService.currentState.queue) {
+      if (s.id == songId || s.id == mediaId) {
+        return s;
+      }
+    }
+    final delegate = _browseDelegate;
+    if (delegate == null) return null;
+    return delegate.getSongById(songId);
+  }
+
+  @override
+  Future<MediaItem?> getMediaItem(String mediaId) async {
+    try {
+      final song = await _resolveSongByMediaId(mediaId);
+      if (song == null) return null;
+      return _toMediaItem(song);
+    } catch (error, stackTrace) {
+      unawaited(
+        AppLogger.e(
+          'getMediaItem failed',
+          tag: 'PawsAudioHandler',
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+      return null;
+    }
+  }
+
+  @override
+  Future<void> playMediaItem(MediaItem mediaItem) =>
+      _guardCommand('playMediaItem', () async {
+        final songId = _extractSongId(mediaItem.id);
+        final queueSongs = _playerService.currentState.queue;
+        final queueIdx = queueSongs.indexWhere(
+          (s) => s.id == songId || s.id == mediaItem.id,
+        );
+        if (queueIdx >= 0) {
+          await _playerService.playIndex(queueIdx);
+          return;
+        }
+        await _playFromMediaIdGuarded(mediaItem.id, mediaItem.extras);
+      });
+
+  @override
+  Future<void> addQueueItem(MediaItem mediaItem) =>
+      _guardCommand('addQueueItem', () async {
+        final song = await _resolveSongByMediaId(mediaItem.id);
+        if (song == null) return;
+        await _playerService.addToQueue(song);
+      });
+
+  @override
+  Future<void> addQueueItems(List<MediaItem> mediaItems) =>
+      _guardCommand('addQueueItems', () async {
+        for (final item in mediaItems) {
+          final song = await _resolveSongByMediaId(item.id);
+          if (song != null) {
+            await _playerService.addToQueue(song);
+          }
+        }
+      });
+
+  @override
+  Future<void> insertQueueItem(int index, MediaItem mediaItem) =>
+      _guardCommand('insertQueueItem', () async {
+        final song = await _resolveSongByMediaId(mediaItem.id);
+        if (song == null) return;
+        await _playerService.addNext(song);
+      });
+
+  @override
+  Future<void> updateQueue(List<MediaItem> queue) =>
+      _guardCommand('updateQueue', () async {});
+
+  @override
+  Future<void> updateMediaItem(MediaItem mediaItem) =>
+      _guardCommand('updateMediaItem', () async {});
+
+  @override
+  Future<void> removeQueueItem(MediaItem mediaItem) =>
+      _guardCommand('removeQueueItem', () async {
+        final songId = _extractSongId(mediaItem.id);
+        final queueSongs = _playerService.currentState.queue;
+        final idx = queueSongs.indexWhere(
+          (s) => s.id == songId || s.id == mediaItem.id,
+        );
+        if (idx >= 0) {
+          await _playerService.removeFromQueueAt(idx);
+        }
+      });
+
+  @override
+  Future<void> removeQueueItemAt(int index) =>
+      _guardCommand('removeQueueItemAt', () async {
+        final realIndex = _queueWindowOffset + index;
+        if (realIndex < 0 ||
+            realIndex >= _playerService.currentState.queue.length) {
+          return;
+        }
+        await _playerService.removeFromQueueAt(realIndex);
+      });
+
+  @override
+  Future<void> fastForward() =>
+      _seekByOffset('fastForward', fastForwardInterval);
+
+  @override
+  Future<void> rewind() => _seekByOffset('rewind', -rewindInterval);
+
+  @override
+  Future<void> seekForward(bool begin) =>
+      _guardCommand('seekForward', () async {
+        if (begin) {
+          await fastForward();
+        }
+      });
+
+  @override
+  Future<void> seekBackward(bool begin) =>
+      _guardCommand('seekBackward', () async {
+        if (begin) {
+          await rewind();
+        }
+      });
+
+  Future<void> _seekByOffset(String operation, Duration offset) =>
+      _guardCommand(operation, () async {
+        final s = _playerService.currentState;
+        if (s.currentSong == null) return;
+        await seek(s.position + offset);
+      });
 
   @override
   Future<void> skipToQueueItem(int index) =>
@@ -1095,36 +1270,57 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       _guardCommand('setSpeed', () => _playerService.setSpeed(speed));
 
   @override
-  Future<void> click([MediaButton button = MediaButton.media]) async {
-    switch (button) {
-      case MediaButton.media:
-        if (_playerService.currentState.isPlaying) {
-          await pause();
-        } else {
-          await play();
+  Future<void> click([MediaButton button = MediaButton.media]) =>
+      _guardCommand('click', () async {
+        switch (button) {
+          case MediaButton.media:
+            final state = _playerService.currentState;
+            if (state.isPlaying || state.isTransitioningTrack) {
+              await pause();
+            } else {
+              await play();
+            }
+            break;
+          case MediaButton.next:
+            await skipToNext();
+            break;
+          case MediaButton.previous:
+            await skipToPrevious();
+            break;
         }
-        break;
-      case MediaButton.next:
-        await skipToNext();
-        break;
-      case MediaButton.previous:
-        await skipToPrevious();
-        break;
+      });
+
+  @override
+  Future<dynamic> customAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    try {
+      return await super.customAction(name, extras);
+    } catch (error, stackTrace) {
+      unawaited(
+        AppLogger.e(
+          'customAction failed',
+          tag: 'PawsAudioHandler',
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+      return null;
     }
   }
 
   @override
-  Future<void> onNotificationDeleted() async {
-    await stop();
-  }
+  Future<void> onNotificationDeleted() =>
+      _guardCommand('onNotificationDeleted', stop);
 
   @override
-  Future<void> onTaskRemoved() async {
+  Future<void> onTaskRemoved() => _guardCommand('onTaskRemoved', () async {
     final current = _playerService.currentState;
     if (!current.isPlaying && !current.isTransitioningTrack) {
       await stop();
     }
-  }
+  });
 
   /// Releases internal stream subscriptions cleanly (primarily for unit tests).
   Future<void> dispose() async {
