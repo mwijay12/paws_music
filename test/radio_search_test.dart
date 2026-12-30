@@ -143,6 +143,14 @@ void main() {
 
         expect(find.text('Radio'), findsOneWidget);
         expect(find.text('YouTube Music Mixes'), findsOneWidget);
+        // Audentic's Explore Online hero/search now sits above the YTM
+        // mixes, pushing the mix cards below the lazy-build fold —
+        // scroll them into the viewport cache before asserting.
+        await tester.scrollUntilVisible(
+          find.text('Focus & Lo-Fi'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('Focus & Lo-Fi'), findsOneWidget);
         expect(find.text('V-Pop Essentials'), findsOneWidget);
 
@@ -164,7 +172,14 @@ void main() {
         await tester.pumpWidget(wrapScreen(const RadioScreen()));
         await tester.pumpAndSettle();
 
-        // Tap a mood radio mix card (guarded by FLUTTER_TEST so zero network calls)
+        // Tap a mood radio mix card (guarded by FLUTTER_TEST so zero network calls).
+        // The card sits below the Explore Online fold — scroll it into
+        // the viewport cache first so it is built and tappable.
+        await tester.scrollUntilVisible(
+          find.text('Focus & Lo-Fi'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         await tester.tap(find.text('Focus & Lo-Fi'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

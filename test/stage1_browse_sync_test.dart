@@ -848,6 +848,13 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
+          // Explore Online hero/search pushes the mood categories below
+          // the lazy-build fold — scroll them into the cache first.
+          await tester.scrollUntilVisible(
+            find.text('Focus'),
+            200,
+            scrollable: find.byType(Scrollable).first,
+          );
           expect(find.text('Focus'), findsOneWidget);
           expect(find.text('Workout'), findsOneWidget);
           expect(find.byKey(const Key('radio_add_stream_button')), findsOneWidget);

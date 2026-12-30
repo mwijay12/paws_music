@@ -339,7 +339,10 @@ void main() {
         expect(find.text('Radio Browser API'), findsOneWidget);
         expect(find.byKey(const Key('radio_online_search_field')), findsOneWidget);
         expect(find.text('Top Rated'), findsOneWidget);
-        expect(find.text('🇹🇿 Tanzania'), findsOneWidget);
+        // Tanzania is the 3rd quick chip — built within the horizontal
+        // ListView cache extent but clipped offscreen at 360dp, so it
+        // needs skipOffstage:false to be found.
+        expect(find.text('🇹🇿 Tanzania', skipOffstage: false), findsOneWidget);
         expect(find.text('Country'), findsOneWidget);
         expect(find.text('Genre'), findsOneWidget);
         expect(find.text('Language'), findsOneWidget);
