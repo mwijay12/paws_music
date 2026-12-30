@@ -88,6 +88,10 @@ jobs:
             # failures are diagnosable from the run UI/API without raw logs.
             grep -E "\[E\]|Some tests failed" /tmp/flutter-test.log \
               | while IFS= read -r line; do echo "::error::$line"; done
+            # Exception detail lines (overflow/assert/expect mismatches)
+            # so the exact failure cause is visible in annotations too.
+            grep -n -E "EXCEPTION CAUGHT|overflowed|RenderFlex|was thrown|Test failed|Expected:|Actual:|Which:|findsOneWidget|findsNothing|findsWidgets" /tmp/flutter-test.log \
+              | head -40 | while IFS= read -r line; do echo "::error::testlog $line"; done
             {
               echo "## Flutter tests failed (exit $rc)"
               echo '```'
