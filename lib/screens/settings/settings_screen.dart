@@ -1560,12 +1560,12 @@ class SettingsScreen extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.call_rounded),
             title: Text(strings.developerPhoneLabel),
-            subtitle: const Text('+255 620 641 694'),
+            subtitle: const Text('+255 620 641 695'),
             trailing: const Icon(Icons.open_in_new_rounded, size: 18),
             onTap: () => _openExternalLink(
               ctx,
-              Uri.parse('tel:+255620641694'),
-              '+255 620 641 694',
+              Uri.parse('tel:+255620641695'),
+              '+255 620 641 695',
               strings.copiedToClipboard,
             ),
           ),
