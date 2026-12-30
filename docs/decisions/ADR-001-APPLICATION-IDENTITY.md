@@ -1,7 +1,7 @@
 # ADR-001: Application Identity Strategy (`applicationId`)
 
 - **Status:** **ACCEPTED** *(Maintainer Approved on 2026-12-06)*
-- **Current Release:** `2.0.4+4025` (`main` @ `37c75a2`)
+- **Current Release:** `2.0.5+4026` (`main` @ `784ff27`, tag `v2.0.5`)
 - **Current Application ID:** `com.example.paws_music` (`android/app/build.gradle.kts:104`)
 
 ---

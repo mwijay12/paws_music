@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "versionCode": 4025,
-  "versionName": "2.0.4",
+  "versionCode": 4026,
+  "versionName": "2.0.5",
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.4/app-release.apk",
-  "sha256": "A950A490303B863C6273A77DBBB9AD7BB044225BB0AA18346AB1DFF0A5333090",
-  "fileSize": 84093743,
-  "releaseDate": "2026-12-29",
-  "expiresAt": "2027-03-29T00:00:00Z",
+  "downloadUrl": "https://github.com/quocdv-cat/paws_music/releases/download/v2.0.5/app-release.apk",
+  "sha256": "4F8D11E9B7E7DD8AB5F02DF5FD712DDF17ABC960509325261B5BA6C805817683",
+  "fileSize": 84388803,
+  "releaseDate": "2026-12-30",
+  "expiresAt": "2027-03-30T00:00:00Z",
   "changelog": [
-    "Khắc phục triệt để lỗi không cài được APK ('Ứng dụng chưa được cài đặt') khi nâng cấp từ các bản split-ABI cũ (v2.0.0–v2.0.3): đồng nhất versionCode=4025 cho cả bản universal và 3 bản split-ABI",
-    "Cho phép người dùng bản arm64-v8a / armeabi-v7a / x86_64 cũ cài đè trực tiếp và nhận cập nhật OTA trong app mà không cần gỡ dữ liệu",
-    "Bổ sung kiểm tra parity versionCode bằng aapt2 trong workflow Android Release",
-    "Bao gồm toàn bộ bản vá từ v2.0.3: sửa lỗi Equalizer NPE, chống tự đăng xuất YTM, tìm kiếm hợp nhất, đồng bộ lời bài hát nhanh hơn, hộp thoại tài khoản Liquid Glass và sửa lỗi quét trùng kênh khi đổi tên"
+    "Củng cố hệ thống MediaSession & phát nhạc nền Android: tách vòng đời dịch vụ âm thanh/EQ/artwork/YTM solver theo FlutterEngine (chống mất DSP/artwork khi hệ thống hủy Activity), khắc phục xung đột Audio Focus, sửa lỗi nút PLAY bật/tắt sai trạng thái, chuẩn hóa đồng bộ hàng đợi/gain/crossfade/seek và chia sẻ ảnh bìa thông báo qua FileProvider content:// trên Android 14",
+    "Tăng độ ổn định YouTube Music & bảo mật phiên đăng nhập: sửa lỗi Android Keystore xóa nhầm phiên khi gặp lỗi tạm thời, củng cố YouTubeStreamProxy (hủy luồng khi chuyển bài, timeout ghi chống treo, cô lập cache đăng nhập/ẩn danh YTM-07), lọc dữ liệu nhạy cảm trên log/lỗi và mở rộng kiểm thử xác thực chữ ký APK phía Kotlin",
+    "Tăng toàn vẹn cơ sở dữ liệu & sao lưu/khôi phục: migration v3 nguyên tử, giữ chỉ số playlist liên tục, khắc phục 4 lỗi BackupService, tối ưu PRAGMA busy_timeout và escape ký tự tìm kiếm SQLite",
+    "Cải thiện UX thiết bị thực & quy trình phát hành: hộp thoại Library dùng rootNavigator, tăng khoảng đệm dưới tránh mini-player, giới hạn retry Riverpod, và tích hợp kiểm thử tích hợp Android Emulator (API 34) cùng cổng xác minh AUD-02 cho bản phát hành ký số"
   ],
   "signatureAlgorithm": "ed25519",
   "signingKeyId": "paws-ota-2026-01",
-  "manifestSignature": "GAMgvKWLoRPTa3LzQjwEms97lurz4W8Tl2/iwnyiD0gg+JgE/otOC3inXM+NxZ+Ot2+vxN2qnS1XTcizjXEsCw=="
+  "manifestSignature": "kQ6YRmaGDC8ncyMfi60RBrfvfdFmBWDwCPYHtc50Dr/Ncz4LuJLT72qTPByONPwXdB5/iE0E9beESQJSFoTYDg=="
 }
