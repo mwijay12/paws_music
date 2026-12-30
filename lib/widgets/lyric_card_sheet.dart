@@ -706,14 +706,18 @@ class _LyricCardPreview extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 7),
-              Text(
-                'Audenic Music',
-                style: TextStyle(
-                  fontFamily: baseFontFamily,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.2,
-                  color: fgSecondary,
+              Flexible(
+                child: Text(
+                  'Audenic Music',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: baseFontFamily,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                    color: fgSecondary,
+                  ),
                 ),
               ),
             ],

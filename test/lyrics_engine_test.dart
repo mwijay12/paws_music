@@ -391,7 +391,12 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(tester.takeException(), isNull);
-          expect(find.byType(ShaderMask), findsOneWidget);
+          // Edge fade is now two static gradient overlays (the old
+          // full-screen ShaderMask was removed for scroll perf) —
+          // assert the overlays exist and no ShaderMask remains.
+          expect(find.byType(ShaderMask), findsNothing);
+          expect(find.byKey(const Key('lyrics_fade_top')), findsOneWidget);
+          expect(find.byKey(const Key('lyrics_fade_bottom')), findsOneWidget);
           expect(find.text('Cô bé năm xưa yêu anh giờ đây'), findsOneWidget);
           expect(find.byType(ValueListenableBuilder<Duration>), findsOneWidget);
           expect(find.byIcon(Icons.format_quote_rounded), findsOneWidget);

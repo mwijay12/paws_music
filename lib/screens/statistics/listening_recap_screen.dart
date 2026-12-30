@@ -1326,14 +1326,18 @@ class _ShareSummaryStoryCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 7),
-                      Text(
-                        'Audenic Music',
-                        style: TextStyle(
-                          fontFamily: baseFont,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.2,
-                          color: palette.fgSecondary,
+                      Flexible(
+                        child: Text(
+                          'Audenic Music',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: baseFont,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.2,
+                            color: palette.fgSecondary,
+                          ),
                         ),
                       ),
                     ],

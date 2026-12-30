@@ -401,7 +401,7 @@ void main() {
 
   group('P1 #23: PlayerScreen Rebuild Isolation', () {
     testWidgets(
-      'toggling play/pause, shuffle, and repeat does NOT rebuild ShaderMask/artwork backdrop',
+      'toggling play/pause, shuffle, and repeat does NOT rebuild gradient fade/artwork backdrop',
       (tester) async {
         final song = _makeSong('iso_1');
         final spyPlayer = _SpyAudioPlayerService(
@@ -437,8 +437,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final initialShaderMask =
-            tester.widget<ShaderMask>(find.byType(ShaderMask));
+        // The lyrics edge fade is now two static gradient overlays
+        // (keyed RepaintBoundaries) instead of a ShaderMask; the
+        // default player tab is lyrics, so the top fade is mounted.
+        final initialFade = tester.widget<RepaintBoundary>(
+          find.byKey(const Key('lyrics_fade_top')),
+        );
         expect(
           tester
               .widget<AnimatedPlayPauseButton>(
@@ -463,8 +467,10 @@ void main() {
         );
         expect(
           identical(
-            initialShaderMask,
-            tester.widget<ShaderMask>(find.byType(ShaderMask)),
+            initialFade,
+            tester.widget<RepaintBoundary>(
+              find.byKey(const Key('lyrics_fade_top')),
+            ),
           ),
           isTrue,
         );
@@ -482,8 +488,10 @@ void main() {
         expect(find.byIcon(Icons.repeat_one_rounded), findsOneWidget);
         expect(
           identical(
-            initialShaderMask,
-            tester.widget<ShaderMask>(find.byType(ShaderMask)),
+            initialFade,
+            tester.widget<RepaintBoundary>(
+              find.byKey(const Key('lyrics_fade_top')),
+            ),
           ),
           isTrue,
         );

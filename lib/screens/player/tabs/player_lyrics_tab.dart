@@ -179,6 +179,7 @@ class _PlayerLyricsTabState extends ConsumerState<PlayerLyricsTab> {
           right: 0,
           height: 92,
           child: RepaintBoundary(
+            key: const Key('lyrics_fade_top'),
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -201,6 +202,7 @@ class _PlayerLyricsTabState extends ConsumerState<PlayerLyricsTab> {
           right: 0,
           height: 124,
           child: RepaintBoundary(
+            key: const Key('lyrics_fade_bottom'),
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(

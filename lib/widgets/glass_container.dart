@@ -56,10 +56,11 @@ class GlassContainer extends ConsumerWidget {
             : theme.colorScheme.surface);
 
     final baseBlur = (blurOverride ?? appearance.glassBlur).clamp(0.0, 30.0);
-    // Cap the effective sigma: beyond ~20 the frosted look barely
+    // Cap the effective sigma: beyond ~24 the frosted look barely
     // changes but every scroll frame under the glass gets pricier.
+    // (24 keeps the flagship forced-override contract intact.)
     final rawBlur =
-        (baseBlur * appearance.backgroundBlurIntensity).clamp(0.0, 20.0);
+        (baseBlur * appearance.backgroundBlurIntensity).clamp(0.0, 24.0);
     final skipBlurForPerformance =
         freezeDuringMotion || deviceTier == DeviceTier.lowEnd;
     final effectiveBlur =

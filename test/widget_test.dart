@@ -41,8 +41,16 @@ void main() {
         .widgetList<Text>(find.byType(Text))
         .map((t) => '"${t.data ?? '<span>'}"')
         .join(' | ');
+    // Predicate mirrors the diagnostic scan above exactly (same
+    // byType(Text) + data check that provably finds the wordmark);
+    // find.textContaining returned 0 for this header Text in CI
+    // despite the data being present, so the predicate is the
+    // reliable assertion here.
     expect(
-      find.textContaining('UDENTIC', skipOffstage: false),
+      find.byWidgetPredicate(
+        (w) => w is Text && (w.data?.contains('UDENTIC') ?? false),
+        skipOffstage: false,
+      ),
       findsWidgets,
       reason: 'ALLTEXTS: $allTexts',
     );
