@@ -47,6 +47,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -Recurse -Force _scaffold_app/windows ./windows
           Remove-Item -Recurse -Force _scaffold_app
+          # permission_handler_windows still includes
+          # <experimental/coroutine>, which current MSVC rejects
+          # with STL1011. Silence that deprecation assert app-wide
+          # (must be declared before plugin targets are created).
+          $cmakePath = 'windows/CMakeLists.txt'
+          $cmake = Get-Content $cmakePath -Raw
+          if ($cmake -notmatch '_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS') {
+            $cmake = $cmake -replace '(project\([^\r\n]*\))', "`$1`nadd_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)"
+            Set-Content -Path $cmakePath -Value $cmake -NoNewline
+          }
           # Audentic brand icon instead of the default Flutter logo.
           Copy-Item -Force assets/branding/app_icon.ico windows/runner/resources/app_icon.ico
 
