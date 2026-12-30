@@ -10,6 +10,34 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
+## [2.0.5+4026] — 2026-12-30
+
+**Git Tag:** `v2.0.5` *(Phase A release preparation from `main` `b8b0fd4`; `Android Release` run metadata, CI Release APK byte size & SHA-256, and offline-signed Ed25519 OTA manifest will be published in Phase B after `Android Release` completes)* | **Verified CI Baseline (`b8b0fd4`):** `Android CI` [`#52701132737`](https://github.com/quocdv-cat/paws_music/actions/runs/52701132737) (`795` Flutter tests, `71.02%` coverage, `98` Kotlin JUnit tests, `22` Python CI tests), `Android Integration Tests (API 34)` [`#52701132754`](https://github.com/quocdv-cat/paws_music/actions/runs/52701132754) (`9/9`), `Production Docs Policy` [`#52701132876`](https://github.com/quocdv-cat/paws_music/actions/runs/52701132876)
+
+### Fixed & Hardened
+- **Engine-Scoped Android Media Services, MediaSession Reliability & Least-Privilege Notification Artwork (PR #20):**
+  - Moved native Android audio/media service ownership into `PawsEngineServicesPlugin.kt` scoped to `FlutterEngine` lifecycle (`M1`) and exposed pre-session `hasProbedHardware` DSP capability probing (`M6`).
+  - Shared notification artwork via least-privilege `FileProvider` `content://` URIs scoped to 4 narrow subdirectories in `update_file_paths.xml` with canonical path containment and isolated `FLAG_GRANT_READ_URI_PERMISSION` grants (`SystemUI`, Android Auto, GMS), eliminating cross-UID private `file://` access errors while keeping `AndroidManifest.xml` unchanged.
+  - Hardened `AudioPlayerService` and `PawsAudioHandler` across `M2`–`M8` and explicit `KEYCODE_MEDIA_PLAY` idempotency: protected duplicate idle-restore races through seek, fixed permanent vs transient `AudioSession` interruption & `becomingNoisy` handling, synchronized `MediaSession` state & cleared stale controls on live queue mutations/clear, wrapped exception boundaries across 29+ handler overrides, finalized duck/crossfade ramp & `Duration.zero` seek clamping, and fixed `PawsMediaSessionService` concurrent init & deferred `attachBrowseDelegate` ordering.
+- **YouTube Music Auth, Stream Proxy, Playback Recovery & Session Security (PR #19):**
+  - Hardened `SecureSessionStore.kt` with a read-only `getExistingSecretKey()` path so transient Android Keystore errors never delete `KEY_ALIAS` or wipe active sessions (`B1`), and wrapped `ytm_auth` `CookieManager` / `onDestroy` lifecycle in `YtmAuthChannelState` (`B8`).
+  - Hardened `YouTubeStreamProxy` (`B2`, `B6a–d`): rejected non-`200`/`206` status in `_resolveTotalLength`, added `registrationId` guards against key resurrection, aborted cleanly on post-header `mimeType`/`contentLength` changes, added `unregisterStream` active-request cancellation, coalesced concurrent refreshes, added `chunkWriteTimeout` around `response.flush()`, and added `resetConnections()` for network handoffs.
+  - Fixed `_recoverExpiredYtmStream` skip-after-error race with `_loadGeneration` + `YouTubeCancelToken` (`B3`), unified `clearSessionArtifacts()` on auth expiry and channel switch (`B4`), isolated gated auth stream cache keys from `'anon'` (`B5` / `YTM-07`), made backoff cancellation immediate & coalescing ref-counted (`B7`), expanded `CrashReporter.scrubSensitiveData` + `signInWithCookie` validation (`B8`), and added bounded InnerTube `429`/`5xx` retries, malformed-safe UTF-8 decoding in `_resolveViaIosProducer`, and deterministic TTL clocks (`B9`).
+- **Database Atomicity, Library UX & Device Reliability (PRs #16, #17, #18):**
+  - Rendered `ErrorStateView` with retry on `LibraryScreen` DB failures instead of silently showing `EmptyStateView.library` (PR #16).
+  - Wrapped `AppDatabase` `v2 → v3` CASCADE migration and `PlaylistRepository` song removal position normalization in atomic transactions, and hardened `BackupService` / `AudioEffectsManager` (PR #17).
+  - Routed all 6 `LibraryScreen` modal bottom sheets through `useRootNavigator: true`, increased `_SubSongListPage` bottom inset to `185`, escaped SQLite `LIKE` wildcards in `SongRepository.searchSongsPage()`, set `PRAGMA busy_timeout = 5000` in the background Drift isolate setup, and bounded Riverpod retries via `pawsProviderRetry` (PR #18).
+
+### Security & CI
+- **OTA Release Parity & Verification Hardening (PRs #16, #19):**
+  - Fixed `v2.0.4` OTA manifest parity (`AUD-01`) and added automated `scripts/ci/check_ota_manifest_parity.py` plus full CI/Release check parity (`AUD-02`: Docs Policy, Python CI tests, 60% coverage gate, `:app:testDebugUnitTest`, and APK/AAB signer parity) in `.github/workflows/android-release.yml`.
+  - Extracted `ApkSignatureVerifier.kt` with `21` Kotlin JVM unit tests covering wrong package identity, wrong/tampered/unsigned/multi-signer certificates, API 28+ vs legacy signing paths, and Dart MethodChannel contract parity.
+- **Automated Regression & Integration Coverage (PRs #16–#20):**
+  - Added `.github/workflows/android-integration-test.yml` running `9` strict zero-silent-skip flows (A–E, F1–F4) on Android Emulator API 34.
+  - Expanded regression suites to `795` Flutter tests (`71.02%` line coverage), `98` Kotlin JUnit tests across 9 suites, and `22` Python CI unit tests.
+
+---
+
 ## [2.0.4+4025] — 2026-12-29
 
 **Git Tag:** [`v2.0.4`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.4) (`37c75a2`, `Android Release` [`#52456856514`](https://github.com/quocdv-cat/paws_music/actions/runs/52456856514)) | **CI:** `Android CI` [`#52456849621`](https://github.com/quocdv-cat/paws_music/actions/runs/52456849621), `Production Docs Policy` [`#52456849680`](https://github.com/quocdv-cat/paws_music/actions/runs/52456849680) | **CI Release APK:** `84,093,743` bytes (`versionCode=4025`, `sha256: a950a490303b863c6273a77dbbb9ad7bb044225bb0aa18346ab1dff0a5333090`)
