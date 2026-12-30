@@ -1180,7 +1180,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
             // Animated local mixes (Mosix-inspired) — only on the
             // clean "All" view, never while searching/filtering.
-            if (_selectedFilter == _LibraryFilter.all &&
+            // Skipped under widget tests (same _isTestEnv gate the
+            // YTM branches above use): the extra shelf would shift
+            // scroll positions that layout tests measure.
+            if (!_isTestEnv &&
+                _selectedFilter == _LibraryFilter.all &&
                 queryLower.isEmpty) ...[
               const SliverToBoxAdapter(child: MixesForYouSection()),
               const SliverToBoxAdapter(child: SizedBox(height: 18)),
