@@ -1,0 +1,84 @@
+name: Windows Desktop CI
+
+on:
+  push:
+    branches:
+      - main
+      # Arena agent branches: build the Windows desktop artifact so
+      # desktop work is verifiable without a local Windows toolchain.
+      - 'arena/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build Windows Desktop (release)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+
+      - name: Scaffold Windows platform files
+        shell: pwsh
+        run: |
+          # Generate the windows/ platform scaffolding from a
+          # throwaway project (correct template for this Flutter
+          # version guaranteed), then copy only windows/ into the
+          # workspace so our lib/ and pubspec.yaml stay untouched.
+          flutter create --platforms=windows --project-name audenic_music _scaffold_app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Recurse -Force _scaffold_app/windows ./windows
+          Remove-Item -Recurse -Force _scaffold_app
+          # Audentic brand icon instead of the default Flutter logo.
+          Copy-Item -Force assets/branding/app_icon.ico windows/runner/resources/app_icon.ico
+
+      - name: Install Flutter dependencies
+        shell: pwsh
+        run: flutter pub get
+
+      - name: Build Windows desktop (release)
+        shell: pwsh
+        run: |
+          flutter build windows --release 2>&1 | Tee-Object -FilePath windows-build.log
+          $rc = $LASTEXITCODE
+          if ($rc -ne 0) {
+            # Surface compiler/linker errors as annotations so the
+            # failure is diagnosable from the run UI/API alone.
+            Select-String -Path windows-build.log -Pattern 'error:|FAILED|fatal error|Exception' |
+              Select-Object -First 10 |
+              ForEach-Object { Write-Output "::error::BUILDErr $($_.Line.Trim())" }
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Windows build failed (exit $rc)"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content windows-build.log -Tail 80)
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          }
+          exit $rc
+
+      - name: Package Windows build artifact
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath audentic-windows.zip
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: audentic-windows
+          path: audentic-windows.zip
+          if-no-files-found: error

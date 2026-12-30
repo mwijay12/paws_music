@@ -121,6 +121,14 @@ class PawsMediaSessionService {
     if (Platform.environment.containsKey('FLUTTER_TEST')) {
       return;
     }
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      // Desktop (Windows/Linux/macOS): audio_service has no platform
+      // implementation there. Playback runs through just_audio
+      // directly (AudioPlayerService already tolerates a null
+      // handler — same path tests use), so skip the media-session
+      // bridge entirely instead of failing init noisily.
+      return;
+    }
     try {
       final service = playerService ?? AudioPlayerService.instance;
       final resolver = artworkResolver ?? NotificationArtworkResolver.instance;
