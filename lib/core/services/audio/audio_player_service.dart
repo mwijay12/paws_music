@@ -20,6 +20,7 @@ import 'equalizer_service.dart';
 import 'native_audio_effects_service.dart';
 import 'notification_artwork_resolver.dart';
 import 'replay_gain_parser.dart';
+import 'sleep_timer_service.dart';
 
 enum RepeatMode { off, all, one }
 
@@ -76,13 +77,11 @@ class AudioCrossfadeConfig {
   final Duration fadeInDuration;
   final int steps;
 
-  Duration get clampedFadeOut => Duration(
-        milliseconds: fadeOutDuration.inMilliseconds.clamp(0, 6000),
-      );
+  Duration get clampedFadeOut =>
+      Duration(milliseconds: fadeOutDuration.inMilliseconds.clamp(0, 6000));
 
-  Duration get clampedFadeIn => Duration(
-        milliseconds: fadeInDuration.inMilliseconds.clamp(0, 6000),
-      );
+  Duration get clampedFadeIn =>
+      Duration(milliseconds: fadeInDuration.inMilliseconds.clamp(0, 6000));
 
   Duration get totalDuration =>
       enabled ? clampedFadeOut + clampedFadeIn : Duration.zero;
@@ -96,10 +95,8 @@ class AudioCrossfadeConfig {
     }
     return AudioCrossfadeConfig(
       enabled: true,
-      fadeOutDuration:
-          Duration(milliseconds: (clamped * 500).clamp(200, 6000)),
-      fadeInDuration:
-          Duration(milliseconds: (clamped * 500).clamp(200, 6000)),
+      fadeOutDuration: Duration(milliseconds: (clamped * 500).clamp(200, 6000)),
+      fadeInDuration: Duration(milliseconds: (clamped * 500).clamp(200, 6000)),
       steps: (clamped * 3).clamp(6, 24),
     );
   }
@@ -218,21 +215,23 @@ class AudioPlayerService {
   AndroidEqualizer? _androidEqualizer;
   AndroidLoudnessEnhancer? _androidLoudnessEnhancer;
 
-  final _stateController =
-      BehaviorSubject<PlayerStateModel>.seeded(const PlayerStateModel());
+  final _stateController = BehaviorSubject<PlayerStateModel>.seeded(
+    const PlayerStateModel(),
+  );
   Stream<PlayerStateModel> get stateStream => _stateController.stream;
   PlayerStateModel get currentState => _stateController.value;
 
-  final _effectsStatusController =
-      BehaviorSubject<AudioEffectsStatus>.seeded(const AudioEffectsStatus());
+  final _effectsStatusController = BehaviorSubject<AudioEffectsStatus>.seeded(
+    const AudioEffectsStatus(),
+  );
   Stream<AudioEffectsStatus> get effectsStatusStream =>
       _effectsStatusController.stream;
   AudioEffectsStatus get currentEffectsStatus => _effectsStatusController.value;
 
   final _equalizerDeviceParamsController =
       BehaviorSubject<EqualizerDeviceParams>.seeded(
-    const EqualizerDeviceParams(),
-  );
+        const EqualizerDeviceParams(),
+      );
   Stream<EqualizerDeviceParams> get equalizerDeviceParamsStream =>
       _equalizerDeviceParamsController.stream;
   EqualizerDeviceParams get currentEqualizerDeviceParams =>
@@ -242,8 +241,9 @@ class AudioPlayerService {
   Stream<bool> get enableNotificationStream =>
       _enableNotificationController.stream.distinct();
 
-  final _abLoopController =
-      BehaviorSubject<ABLoopState>.seeded(const ABLoopState());
+  final _abLoopController = BehaviorSubject<ABLoopState>.seeded(
+    const ABLoopState(),
+  );
   Stream<ABLoopState> get abLoopStream => _abLoopController.stream.distinct();
   ABLoopState get abLoopState => _abLoopController.value;
 
@@ -324,7 +324,7 @@ class AudioPlayerService {
   /// Optional resolver invoked when Smart Queue is enabled and playback
   /// approaches or reaches the end of a non-repeating queue.
   Future<List<Song>> Function(Song currentSong, List<Song> currentQueue)?
-      smartQueueResolver;
+  smartQueueResolver;
   bool _smartQueueEnabled = false;
   Future<int>? _inflightSmartQueueFuture;
   int _smartQueueGeneration = 0;
@@ -372,6 +372,7 @@ class AudioPlayerService {
   Timer? _duckRampTimer;
   Completer<void>? _duckRampCompleter;
   bool _wasPlayingBeforeInterruption = false;
+  bool _idleRestoreLoadInFlight = false;
 
   @visibleForTesting
   bool get isDuckingForTest => _isDucking;
@@ -391,8 +392,7 @@ class AudioPlayerService {
     required double target,
     Duration duration = duckRampDuration,
     int steps = _duckRampSteps,
-  }) =>
-      _rampDuckEnvelope(target: target, duration: duration, steps: steps);
+  }) => _rampDuckEnvelope(target: target, duration: duration, steps: steps);
 
   @visibleForTesting
   void resetDuckForTest() => _cancelDuckRamp(resetEnvelope: true);
@@ -442,8 +442,9 @@ class AudioPlayerService {
   static const _keyStreamQuality = 'player_stream_quality';
   static const keyYtmLastLocalPlaybackAtMs =
       'settings_ytm_last_local_playback_at_ms';
-  static const Duration _lastLocalPlaybackPersistThrottle =
-      Duration(seconds: 15);
+  static const Duration _lastLocalPlaybackPersistThrottle = Duration(
+    seconds: 15,
+  );
 
   DateTime? _lastLocalPlaybackAt;
   DateTime? _lastLocalPlaybackPersistAt;
@@ -466,7 +467,8 @@ class AudioPlayerService {
     if (_isDisposed) return;
     final now = DateTime.now().toUtc();
     _lastLocalPlaybackAt = now;
-    final shouldPersist = forcePersist ||
+    final shouldPersist =
+        forcePersist ||
         _lastLocalPlaybackPersistAt == null ||
         now.difference(_lastLocalPlaybackPersistAt!) >=
             _lastLocalPlaybackPersistThrottle;
@@ -537,7 +539,8 @@ class AudioPlayerService {
 
   void _clearTrackTransition() {
     ++_transitionGeneration;
-    if (!_isTransitioningTrack && !_stateController.value.isTransitioningTrack) {
+    if (!_isTransitioningTrack &&
+        !_stateController.value.isTransitioningTrack) {
       return;
     }
     _isTransitioningTrack = false;
@@ -678,8 +681,10 @@ class AudioPlayerService {
     final text = error.toString();
     final scrubbed = CrashReporter.scrubSensitiveData(text);
     return scrubbed.replaceAllMapped(
-      RegExp(r'([?&](?:sig|lsig|ip|expire|token|sapisid|key|auth)=)[^&\s]+',
-          caseSensitive: false),
+      RegExp(
+        r'([?&](?:sig|lsig|ip|expire|token|sapisid|key|auth)=)[^&\s]+',
+        caseSensitive: false,
+      ),
       (m) => '${m.group(1)}[REDACTED]',
     );
   }
@@ -690,8 +695,9 @@ class AudioPlayerService {
       _crossfadeSeconds = 0;
       _cancelCrossfade(resetEnvelope: true);
     } else if (_crossfadeSeconds == 0) {
-      _crossfadeSeconds =
-          (config.clampedFadeOut.inMilliseconds / 500).round().clamp(1, 12);
+      _crossfadeSeconds = (config.clampedFadeOut.inMilliseconds / 500)
+          .round()
+          .clamp(1, 12);
     }
   }
 
@@ -737,7 +743,11 @@ class AudioPlayerService {
     // androidAudioSessionIdStream instead.
     _androidEqualizer = null;
     _androidLoudnessEnhancer = null;
-    _player = AudioPlayer();
+    _player = AudioPlayer(
+      handleInterruptions: false,
+      androidApplyAudioAttributes: true,
+      handleAudioSessionActivation: true,
+    );
   }
 
   Future<void> _init() async {
@@ -773,9 +783,7 @@ class AudioPlayerService {
                 tag: 'AudioPlayerService',
               ),
             );
-            _emitState(
-              _stateController.value.copyWith(lastError: sanitized),
-            );
+            _emitState(_stateController.value.copyWith(lastError: sanitized));
           },
         ),
       );
@@ -796,26 +804,21 @@ class AudioPlayerService {
                 tag: 'AudioPlayerService',
               ),
             );
-            _emitState(
-              _stateController.value.copyWith(lastError: sanitized),
-            );
+            _emitState(_stateController.value.copyWith(lastError: sanitized));
           },
         ),
       );
 
       _subscriptions.add(
-        _player.bufferedPositionStream.listen(
-          (buffered) {
-            final s = _stateController.value;
-            if (buffered == s.bufferedPosition) return;
-            final deltaMs =
-                (buffered.inMilliseconds - s.bufferedPosition.inMilliseconds)
-                    .abs();
-            if (buffered != Duration.zero && deltaMs < 250) return;
-            _emitState(s.copyWith(bufferedPosition: buffered));
-          },
-          onError: (Object error, StackTrace stackTrace) {},
-        ),
+        _player.bufferedPositionStream.listen((buffered) {
+          final s = _stateController.value;
+          if (buffered == s.bufferedPosition) return;
+          final deltaMs =
+              (buffered.inMilliseconds - s.bufferedPosition.inMilliseconds)
+                  .abs();
+          if (buffered != Duration.zero && deltaMs < 250) return;
+          _emitState(s.copyWith(bufferedPosition: buffered));
+        }, onError: (Object error, StackTrace stackTrace) {}),
       );
 
       _subscriptions.add(
@@ -948,16 +951,17 @@ class AudioPlayerService {
                 if (_applyCachedReplayGainSync(nextSong)) {
                   unawaited(_applyEffectiveVolumeAndLoudness());
                 } else {
-                  unawaited(_resolveAndApplyReplayGainForSong(
-                    nextSong,
-                    songId: nextSong.id,
-                  ));
+                  unawaited(
+                    _resolveAndApplyReplayGainForSong(
+                      nextSong,
+                      songId: nextSong.id,
+                    ),
+                  );
                 }
                 unawaited(_prefetchReplayGainForNeighbors(targetQueueIdx));
                 unawaited(_saveQueueState());
                 if (_windowQueueIndices.length >= _maxGaplessWindowLength &&
-                    (newIdx <= 1 ||
-                        newIdx >= _windowQueueIndices.length - 2)) {
+                    (newIdx <= 1 || newIdx >= _windowQueueIndices.length - 2)) {
                   unawaited(_syncGaplessWindowAfterQueueMutation());
                 }
                 return;
@@ -985,8 +989,9 @@ class AudioPlayerService {
           _player.androidAudioSessionIdStream.listen(
             (sessionId) async {
               if (_isDisposed) return;
-              final validSession =
-                  (sessionId != null && sessionId > 0) ? sessionId : null;
+              final validSession = (sessionId != null && sessionId > 0)
+                  ? sessionId
+                  : null;
               _attachedAndroidAudioSessionId = validSession;
               if (validSession != null) {
                 final caps = await NativeAudioEffectsService.instance
@@ -995,8 +1000,10 @@ class AudioPlayerService {
                 if (caps.eqCenterFrequenciesHz.isNotEmpty) {
                   _emitEqualizerDeviceParams(
                     EqualizerDeviceParams.fromHardware(
-                      minDecibels: caps.eqMinDecibels ?? EqualizerState.minBandGainDb,
-                      maxDecibels: caps.eqMaxDecibels ?? EqualizerState.maxBandGainDb,
+                      minDecibels:
+                          caps.eqMinDecibels ?? EqualizerState.minBandGainDb,
+                      maxDecibels:
+                          caps.eqMaxDecibels ?? EqualizerState.maxBandGainDb,
                       centerFrequenciesHz: caps.eqCenterFrequenciesHz,
                     ),
                   );
@@ -1098,20 +1105,28 @@ class AudioPlayerService {
         if (rgStr != null) {
           _replayGainMode = ReplayGainMode.values.firstWhere(
             (m) => m.name == rgStr,
-            orElse: () =>
-                _volumeNormalization ? ReplayGainMode.track : ReplayGainMode.off,
+            orElse: () => _volumeNormalization
+                ? ReplayGainMode.track
+                : ReplayGainMode.off,
           );
           _volumeNormalization = _replayGainMode != ReplayGainMode.off;
         } else {
-          _replayGainMode =
-              _volumeNormalization ? ReplayGainMode.track : ReplayGainMode.off;
+          _replayGainMode = _volumeNormalization
+              ? ReplayGainMode.track
+              : ReplayGainMode.off;
         }
         _smartQueueEnabled = prefs.getBool(_keyAdvSmartQueue) ?? false;
         _crossfadeSeconds = (prefs.getInt(_keyAdvCrossfade) ?? 0).clamp(0, 12);
         _crossfadeConfig = AudioCrossfadeConfig.fromSeconds(_crossfadeSeconds);
 
-        final savedSpeed = (prefs.getDouble(_keyAdvSpeed) ?? 1.0).clamp(0.25, 3.0);
-        final savedPitch = (prefs.getDouble(_keyAdvPitch) ?? 1.0).clamp(0.5, 2.0);
+        final savedSpeed = (prefs.getDouble(_keyAdvSpeed) ?? 1.0).clamp(
+          0.25,
+          3.0,
+        );
+        final savedPitch = (prefs.getDouble(_keyAdvPitch) ?? 1.0).clamp(
+          0.5,
+          2.0,
+        );
         if (!_hasSpeedOverride && savedSpeed != 1.0) {
           try {
             await _player.setSpeed(savedSpeed);
@@ -1139,7 +1154,8 @@ class AudioPlayerService {
             _lastLocalPlaybackAt = restoredTs;
           }
         }
-        final defaultShuffle = prefs.getBool('settings_default_shuffle') ?? false;
+        final defaultShuffle =
+            prefs.getBool('settings_default_shuffle') ?? false;
         final defaultRepeatStr =
             prefs.getString('settings_default_repeat') ?? 'off';
         final defaultRepeat = switch (defaultRepeatStr) {
@@ -1202,7 +1218,9 @@ class AudioPlayerService {
     if (_isDisposed) return false;
     _cancelDuckRamp(resetEnvelope: false);
     final gen = _duckRampGeneration;
-    final safeFrom = _duckEnvelope.isFinite ? _duckEnvelope.clamp(0.0, 1.0) : 1.0;
+    final safeFrom = _duckEnvelope.isFinite
+        ? _duckEnvelope.clamp(0.0, 1.0)
+        : 1.0;
     final safeTo = target.isFinite ? target.clamp(0.0, 1.0) : 1.0;
 
     if ((safeFrom - safeTo).abs() < 0.001 || duration <= Duration.zero) {
@@ -1320,7 +1338,8 @@ class AudioPlayerService {
     final sanitizedError = _sanitizeError(rawError);
     final s = _stateController.value;
     final currentSong = s.currentSong;
-    final isYtm = currentSong != null && currentSong.filePath.startsWith('ytm://');
+    final isYtm =
+        currentSong != null && currentSong.filePath.startsWith('ytm://');
     if (currentSong != null && _ytmRecoverySongId != currentSong.id) {
       _ytmRecoverySongId = currentSong.id;
       _ytmRecoveryCount = 0;
@@ -1328,9 +1347,11 @@ class AudioPlayerService {
     }
 
     final now = DateTime.now();
-    final cooldownElapsed = _lastYtmRecoveryAt == null ||
+    final cooldownElapsed =
+        _lastYtmRecoveryAt == null ||
         now.difference(_lastYtmRecoveryAt!) >= ytmRecoveryCooldown;
-    final canRecoverYtm = isYtm &&
+    final canRecoverYtm =
+        isYtm &&
         !_isLoadingSource &&
         _queue.isNotEmpty &&
         _ytmRecoveryCount < maxYtmRecoveriesPerTrack &&
@@ -1339,7 +1360,9 @@ class AudioPlayerService {
     if (canRecoverYtm) {
       _ytmRecoveryCount++;
       _lastYtmRecoveryAt = now;
-      unawaited(_recoverExpiredYtmStream(s.currentIndex, s.position, s.isPlaying));
+      unawaited(
+        _recoverExpiredYtmStream(s.currentIndex, s.position, s.isPlaying),
+      );
       return;
     }
 
@@ -1580,11 +1603,16 @@ class AudioPlayerService {
     final newIdx = _queue.length - 1;
     if (_stateController.value.shuffleMode == ShuffleMode.on &&
         _shuffledIndices.isNotEmpty) {
-      final curPos = _shuffledIndices.indexOf(_stateController.value.currentIndex);
+      final curPos = _shuffledIndices.indexOf(
+        _stateController.value.currentIndex,
+      );
       final minInsert = curPos >= 0 ? curPos + 1 : 0;
       final span = (_shuffledIndices.length - minInsert) + 1;
       final insertAt = minInsert + (span > 1 ? _random.nextInt(span) : 0);
-      _shuffledIndices.insert(insertAt.clamp(0, _shuffledIndices.length), newIdx);
+      _shuffledIndices.insert(
+        insertAt.clamp(0, _shuffledIndices.length),
+        newIdx,
+      );
     } else {
       _shuffledIndices.add(newIdx);
     }
@@ -1623,17 +1651,24 @@ class AudioPlayerService {
     _wasPlayingBeforeInterruption = false;
     final interruptGen = _playbackInterruptGeneration;
     if (_isLoadingSource) {
-      _playRequestedWhileLoading = true;
+      if (!_idleRestoreLoadInFlight) _playRequestedWhileLoading = true;
       return;
     }
+    if (_idleRestoreLoadInFlight) return;
     final s = _stateController.value;
+    if (s.isPlaying && _player.playing) return;
     if (s.currentSong != null &&
         _player.processingState == ProcessingState.idle &&
         _queue.isNotEmpty) {
       final pendingPosMs = _pendingRestorePositionMs;
       _pendingRestorePositionMs = null;
       final retryIndex = s.currentIndex.clamp(0, _queue.length - 1);
-      await _loadIndex(retryIndex);
+      _idleRestoreLoadInFlight = true;
+      try {
+        await _loadIndex(retryIndex);
+      } finally {
+        _idleRestoreLoadInFlight = false;
+      }
       if (interruptGen != _playbackInterruptGeneration ||
           _isDisposed ||
           _queue.isEmpty ||
@@ -1717,6 +1752,7 @@ class AudioPlayerService {
     if (s.isPlaying || s.isTransitioningTrack) {
       _emitState(s.copyWith(isPlaying: false, isTransitioningTrack: false));
     }
+    if (!s.isPlaying && !s.isTransitioningTrack) return;
     if (_saveQueueDebounceTimer != null) {
       await _saveQueueState(immediate: true);
     } else {
@@ -1766,13 +1802,24 @@ class AudioPlayerService {
   }
 
   Future<void> seek(Duration position) async {
+    final dur = _stateController.value.duration;
+    final clamped = position < Duration.zero
+        ? Duration.zero
+        : (dur > Duration.zero && position > dur ? dur : position);
+    if (_player.processingState == ProcessingState.idle &&
+        _stateController.value.currentSong != null) {
+      _pendingRestorePositionMs = clamped.inMilliseconds;
+      _emitState(_stateController.value.copyWith(position: clamped));
+      await _persistSavedPositionMs(clamped.inMilliseconds);
+      return;
+    }
     _cancelCrossfade(resetEnvelope: true);
     _pendingFadeInGeneration = null;
     _hasCrossfadeTriggeredForCurrentLoad = false;
     try {
-      await _player.seek(position);
+      await _player.seek(clamped);
     } catch (_) {}
-    await _persistSavedPositionMs(position.inMilliseconds);
+    await _persistSavedPositionMs(clamped.inMilliseconds);
   }
 
   Future<void> setVolume(double volume) async {
@@ -1850,8 +1897,9 @@ class AudioPlayerService {
         _hasDeferredEqualizerApply = false;
         try {
           await eq.setEnabled(eqState.enabled);
-          final params =
-              await eq.parameters.timeout(const Duration(seconds: 2));
+          final params = await eq.parameters.timeout(
+            const Duration(seconds: 2),
+          );
           _emitEqualizerDeviceParams(
             EqualizerDeviceParams.fromHardware(
               minDecibels: params.minDecibels,
@@ -1866,10 +1914,10 @@ class AudioPlayerService {
               : EqualizerState.minBandGainDb;
           final maxDb =
               (params.maxDecibels.isFinite && params.maxDecibels > minDb)
-                  ? params.maxDecibels
-                  : (minDb < EqualizerState.maxBandGainDb
-                      ? EqualizerState.maxBandGainDb
-                      : minDb + 1.0);
+              ? params.maxDecibels
+              : (minDb < EqualizerState.maxBandGainDb
+                    ? EqualizerState.maxBandGainDb
+                    : minDb + 1.0);
           final targetBands = eqState.bands.length == params.bands.length
               ? eqState.bands
               : interpolatePresetBands(eqState.bands, params.bands.length);
@@ -1926,12 +1974,15 @@ class AudioPlayerService {
     _emitEffectsStatus(
       AudioEffectsStatus(
         equalizerSupported: eqSupported,
-        bassBoostSupported:
-            caps.hasProbedHardware ? caps.bassBoostSupported : true,
-        virtualizerSupported:
-            caps.hasProbedHardware ? caps.virtualizerSupported : true,
+        bassBoostSupported: caps.hasProbedHardware
+            ? caps.bassBoostSupported
+            : true,
+        virtualizerSupported: caps.hasProbedHardware
+            ? caps.virtualizerSupported
+            : true,
         reverbSupported: caps.hasProbedHardware ? caps.reverbSupported : true,
-        isHardwareSupported: eqSupported &&
+        isHardwareSupported:
+            eqSupported &&
             (!caps.hasProbedHardware || caps.isHardwareSupported),
         hasProbedHardware: caps.hasProbedHardware,
       ),
@@ -1992,8 +2043,9 @@ class AudioPlayerService {
       return;
     }
 
-    final segments =
-        await _effectiveSponsorBlockService().fetchSegments(videoId);
+    final segments = await _effectiveSponsorBlockService().fetchSegments(
+      videoId,
+    );
     if (_isDisposed ||
         !_sponsorBlockEnabled ||
         _sponsorSegmentsSongId != song.id ||
@@ -2072,7 +2124,8 @@ class AudioPlayerService {
   }) async {
     var shouldSyncWindow = false;
     if (gaplessPlayback != null) {
-      shouldSyncWindow = shouldSyncWindow || (_gaplessPlayback != gaplessPlayback);
+      shouldSyncWindow =
+          shouldSyncWindow || (_gaplessPlayback != gaplessPlayback);
       _gaplessPlayback = gaplessPlayback;
       if (!gaplessPlayback) {
         _windowQueueIndices = const [];
@@ -2287,16 +2340,18 @@ class AudioPlayerService {
     try {
       final needsFallbackSeek =
           _stateController.value.position == Duration.zero &&
-              fallbackPositionMs != null &&
-              fallbackPositionMs > 0;
+          fallbackPositionMs != null &&
+          fallbackPositionMs > 0;
 
       if (!shouldAutoPlay && !needsFallbackSeek) {
         return;
       }
 
       if (_player.processingState == ProcessingState.idle) {
-        await _loadIndex(s.currentIndex.clamp(0, _queue.length - 1),
-            silentError: true);
+        await _loadIndex(
+          s.currentIndex.clamp(0, _queue.length - 1),
+          silentError: true,
+        );
       }
       if (_hasUserInteraction || _isDisposed || _queue.isEmpty) return;
 
@@ -2344,8 +2399,9 @@ class AudioPlayerService {
         } else if (_smartQueueEnabled &&
             smartQueueResolver != null &&
             s.currentSong != null) {
-          final appended =
-              await _fetchAndAppendSmartQueue(forSong: s.currentSong!);
+          final appended = await _fetchAndAppendSmartQueue(
+            forSong: s.currentSong!,
+          );
           if (_isDisposed) return;
           if (appended > 0 && nextShufflePos < _shuffledIndices.length) {
             final targetIndex = _shuffledIndices[nextShufflePos];
@@ -2371,8 +2427,9 @@ class AudioPlayerService {
       } else if (_smartQueueEnabled &&
           smartQueueResolver != null &&
           s.currentSong != null) {
-        final appended =
-            await _fetchAndAppendSmartQueue(forSong: s.currentSong!);
+        final appended = await _fetchAndAppendSmartQueue(
+          forSong: s.currentSong!,
+        );
         if (_isDisposed) return;
         if (appended > 0 && nextIndex < _queue.length) {
           await playIndex(nextIndex);
@@ -2488,7 +2545,10 @@ class AudioPlayerService {
       await setQueue([song]);
       return;
     }
-    final curIdx = _stateController.value.currentIndex.clamp(0, _queue.length - 1);
+    final curIdx = _stateController.value.currentIndex.clamp(
+      0,
+      _queue.length - 1,
+    );
     final insertIdx = (curIdx + 1).clamp(0, _queue.length);
     _queue.insert(insertIdx, song);
 
@@ -2498,8 +2558,10 @@ class AudioPlayerService {
       }
     }
     final shuffleCurPos = _shuffledIndices.indexOf(curIdx);
-    final shuffleInsertPos =
-        (shuffleCurPos + 1).clamp(0, _shuffledIndices.length);
+    final shuffleInsertPos = (shuffleCurPos + 1).clamp(
+      0,
+      _shuffledIndices.length,
+    );
     _shuffledIndices.insert(shuffleInsertPos, insertIdx);
     _syncShuffledSongsList();
 
@@ -2539,13 +2601,19 @@ class AudioPlayerService {
       final callToken = ++_queueCallSeq;
       final nextIdx = currentIdx.clamp(0, _queue.length - 1);
       final wasPlaying = _stateController.value.isPlaying;
-      await _loadIndex(nextIdx);
-      if (callToken != _queueCallSeq || _queue.isEmpty || _isDisposed) return;
-      if (wasPlaying) {
-        await play();
-      }
-      if (callToken != _queueCallSeq || _queue.isEmpty || _isDisposed) return;
+      final transitionToken = wasPlaying ? _beginTrackTransition() : null;
+      _emitState(
+        _stateController.value.copyWith(queue: List.unmodifiable(_queue)),
+      );
+      await _saveQueueState(immediate: true);
       _updateState();
+      try {
+        await _loadIndex(nextIdx);
+        if (callToken != _queueCallSeq || _queue.isEmpty || _isDisposed) return;
+        if (wasPlaying) unawaited(play());
+      } finally {
+        if (transitionToken != null) _endTrackTransition(transitionToken);
+      }
     } else {
       _updateState();
       await _syncGaplessWindowAfterQueueMutation();
@@ -2579,7 +2647,9 @@ class AudioPlayerService {
     }
     _syncShuffledSongsList();
 
-    final updatedCurrentIdx = remapIndex(prevCurrentIdx).clamp(0, _queue.length - 1);
+    final updatedCurrentIdx = remapIndex(
+      prevCurrentIdx,
+    ).clamp(0, _queue.length - 1);
     _emitState(
       _stateController.value.copyWith(
         queue: List.unmodifiable(_queue),
@@ -2738,9 +2808,7 @@ class AudioPlayerService {
 
   AudioSource _buildNeighborAudioSource(Song neighbor) {
     if (neighbor.filePath.startsWith('ytm://')) {
-      return SilenceAudioSource(
-        duration: const Duration(milliseconds: 1),
-      );
+      return SilenceAudioSource(duration: const Duration(milliseconds: 1));
     }
     return AudioSource.uri(_resolveLocalOrDirectUri(neighbor));
   }
@@ -2748,7 +2816,7 @@ class AudioPlayerService {
   bool _isLocalOrDirectSong(Song song) => !song.filePath.startsWith('ytm://');
 
   ({List<int> windowQueueIndices, int activeSlot, bool isContiguousLocal})
-      _computeGaplessWindowPlan(int index) {
+  _computeGaplessWindowPlan(int index) {
     final s = _stateController.value;
     final useShuffleOrder =
         s.shuffleMode == ShuffleMode.on && _shuffledIndices.isNotEmpty;
@@ -2757,7 +2825,8 @@ class AudioPlayerService {
         : List<int>.generate(_queue.length, (i) => i);
     final orderPos = useShuffleOrder ? _shuffledIndices.indexOf(index) : index;
 
-    final canCheckContiguous = _gaplessPlayback &&
+    final canCheckContiguous =
+        _gaplessPlayback &&
         !_crossfadeConfig.enabled &&
         _queue.length > 1 &&
         index >= 0 &&
@@ -2770,14 +2839,16 @@ class AudioPlayerService {
     if (canCheckContiguous) {
       final hasPrevYtm =
           orderPos > 0 && !_isLocalOrDirectSong(_queue[order[orderPos - 1]]);
-      final hasNextYtm = orderPos + 1 < order.length &&
+      final hasNextYtm =
+          orderPos + 1 < order.length &&
           !_isLocalOrDirectSong(_queue[order[orderPos + 1]]);
       hasAdjacentYtm = hasPrevYtm || hasNextYtm;
     }
 
     if (canCheckContiguous && !hasAdjacentYtm) {
       var runStart = orderPos;
-      while (runStart > 0 && _isLocalOrDirectSong(_queue[order[runStart - 1]])) {
+      while (runStart > 0 &&
+          _isLocalOrDirectSong(_queue[order[runStart - 1]])) {
         runStart--;
       }
       var runEnd = orderPos;
@@ -2858,8 +2929,8 @@ class AudioPlayerService {
     final plan = _computeGaplessWindowPlan(activeIdx);
     final desiredExposedIndices =
         (plan.isContiguousLocal && plan.windowQueueIndices.length > 1)
-            ? List<int>.unmodifiable(plan.windowQueueIndices)
-            : const <int>[];
+        ? List<int>.unmodifiable(plan.windowQueueIndices)
+        : const <int>[];
 
     final playerSources = _player.audioSources;
     if (playerSources.length != _activeWindowLength ||
@@ -2904,9 +2975,7 @@ class AudioPlayerService {
           _buildNeighborAudioSource(_queue[plan.windowQueueIndices[i]]),
       ];
       final afterSources = <AudioSource>[
-        for (var i = desiredSlot + 1;
-            i < plan.windowQueueIndices.length;
-            i++)
+        for (var i = desiredSlot + 1; i < plan.windowQueueIndices.length; i++)
           _buildNeighborAudioSource(_queue[plan.windowQueueIndices[i]]),
       ];
 
@@ -2950,8 +3019,8 @@ class AudioPlayerService {
     ];
     final windowQueueIndices =
         (plan.isContiguousLocal && plan.windowQueueIndices.length > 1)
-            ? plan.windowQueueIndices
-            : const <int>[];
+        ? plan.windowQueueIndices
+        : const <int>[];
 
     _activeWindowSlot = activeSlot;
     _activeWindowLength = windowSources.length;
@@ -2986,7 +3055,9 @@ class AudioPlayerService {
       if (generation != _loadGeneration || _isDisposed) return;
 
       try {
-        await _player.setLoopMode(_resolveLoopMode(_stateController.value.repeatMode));
+        await _player.setLoopMode(
+          _resolveLoopMode(_stateController.value.repeatMode),
+        );
       } catch (_) {}
 
       // Flush event loop while _isUpdatingSource is true so load-time
@@ -3087,6 +3158,7 @@ class AudioPlayerService {
       if (gen != _loadGeneration || _isDisposed) return;
     }
 
+    var startDeferredPlay = false;
     try {
       Uri audioUri;
       Map<String, String> streamHeaders = const {};
@@ -3231,7 +3303,8 @@ class AudioPlayerService {
           currentSong: song,
           currentIndex: index,
           position: Duration.zero,
-          duration: _player.duration ??
+          duration:
+              _player.duration ??
               (song.duration > 0
                   ? Duration(milliseconds: song.duration)
                   : Duration.zero),
@@ -3271,27 +3344,16 @@ class AudioPlayerService {
       if (_playRequestedWhileLoading) {
         _playRequestedWhileLoading = false;
         final playInterruptGen = _playbackInterruptGeneration;
-        try {
-          await _persistSavedWasPlaying(true);
-          if (gen != _loadGeneration ||
-              playInterruptGen != _playbackInterruptGeneration ||
-              _isDisposed ||
-              _queue.isEmpty) {
-            await _persistSavedWasPlaying(false);
-            return;
-          }
-          _recordLocalPlaybackActivity(forcePersist: true);
-          await _player.play();
-        } catch (e) {
-          _cancelCrossfade(resetEnvelope: true);
-          unawaited(_persistSavedWasPlaying(false));
-          unawaited(
-            AppLogger.w(
-              'Deferred play() failed: ${_sanitizeError(e)}',
-              tag: 'AudioPlayerService',
-            ),
-          );
+        await _persistSavedWasPlaying(true);
+        if (gen != _loadGeneration ||
+            playInterruptGen != _playbackInterruptGeneration ||
+            _isDisposed ||
+            _queue.isEmpty) {
+          await _persistSavedWasPlaying(false);
+          return;
         }
+        _recordLocalPlaybackActivity(forcePersist: true);
+        startDeferredPlay = true;
       }
     } on YouTubeCancelledException {
       if (gen == _loadGeneration && !_isDisposed) {
@@ -3339,6 +3401,9 @@ class AudioPlayerService {
     }
 
     if (gen == _loadGeneration && !_isDisposed) {
+      if (startDeferredPlay) {
+        unawaited(_startDeferredPlayerPlayback(gen));
+      }
       if ((_player.playing || _stateController.value.isPlaying) &&
           (_player.processingState == ProcessingState.ready ||
               _stateController.value.processingState ==
@@ -3346,6 +3411,23 @@ class AudioPlayerService {
         _maybeStartPendingFadeIn();
       }
       unawaited(_saveQueueState());
+    }
+  }
+
+  Future<void> _startDeferredPlayerPlayback(int generation) async {
+    if (_isDisposed || generation != _loadGeneration || _queue.isEmpty) return;
+    try {
+      await _player.play();
+    } catch (e) {
+      if (generation != _loadGeneration || _isDisposed) return;
+      _cancelCrossfade(resetEnvelope: true);
+      unawaited(_persistSavedWasPlaying(false));
+      unawaited(
+        AppLogger.w(
+          'Deferred play() failed: ${_sanitizeError(e)}',
+          tag: 'AudioPlayerService',
+        ),
+      );
     }
   }
 
@@ -3371,14 +3453,10 @@ class AudioPlayerService {
     final rgMultiplier = _effectiveReplayGainMode == ReplayGainMode.off
         ? 1.0
         : _currentReplayGainMultiplier;
-    final baseNormalized = ReplayGainParser.combineWithVolumeAndEnvelope(
-      userVolume: _baseVolume,
-      replayGainMultiplier: rgMultiplier,
-      crossfadeEnvelope: _crossfadeEnvelope,
-      sleepFadeEnvelope: _sleepFadeEnvelope,
-      duckMultiplier: _duckEnvelope,
-    );
-    return (baseNormalized * _activeDspHeadroomLinear).clamp(0.0, 1.0);
+    final rawCombined = _baseVolume * rgMultiplier * _activeDspHeadroomLinear;
+    final envelope = (_crossfadeEnvelope * _sleepFadeEnvelope * _duckEnvelope)
+        .clamp(0.0, 1.0);
+    return (rawCombined * envelope).clamp(0.0, 1.0);
   }
 
   Future<void> _applyEffectiveVolumeAndLoudness() async {
@@ -3390,20 +3468,20 @@ class AudioPlayerService {
   Future<void> _syncLoudnessEnhancer() async {
     if (_isDisposed) return;
     final mode = _effectiveReplayGainMode;
-    final rawCombined = _baseVolume *
+    final rawCombined =
+        _baseVolume *
         (mode == ReplayGainMode.off ? 1.0 : _currentReplayGainMultiplier) *
         _activeDspHeadroomLinear;
     final baseExcessDb = (mode != ReplayGainMode.off && rawCombined > 1.005)
         ? (20.0 * math.log(rawCombined) / math.ln10)
-            .clamp(0.0, ReplayGainParser.maxGainDb)
-            .toDouble()
+              .clamp(0.0, ReplayGainParser.maxGainDb)
+              .toDouble()
         : 0.0;
-    final fadeFactor = (_crossfadeEnvelope *
-            _sleepFadeEnvelope *
-            _duckEnvelope)
+    final fadeFactor = (_crossfadeEnvelope * _sleepFadeEnvelope * _duckEnvelope)
         .clamp(0.0, 1.0);
-    final effectiveExcessDb =
-        (baseExcessDb * fadeFactor).clamp(0.0, ReplayGainParser.maxGainDb).toDouble();
+    final effectiveExcessDb = (baseExcessDb * fadeFactor)
+        .clamp(0.0, ReplayGainParser.maxGainDb)
+        .toDouble();
     final shouldBoost = effectiveExcessDb > 0.05;
     _lastLoudnessEnhancerDb = shouldBoost ? effectiveExcessDb : 0.0;
     final enhancer = _androidLoudnessEnhancer;
@@ -3594,8 +3672,7 @@ class AudioPlayerService {
         if (pos >= seg.start &&
             pos < seg.end - const Duration(milliseconds: 300)) {
           _skippedSponsorUuids.add(seg.uuid);
-          final target =
-              (dur > Duration.zero && seg.end > dur) ? dur : seg.end;
+          final target = (dur > Duration.zero && seg.end > dur) ? dur : seg.end;
           unawaited(seek(target));
           return;
         }
@@ -3766,11 +3843,14 @@ class AudioPlayerService {
           return;
         }
         await play();
-        handoffSucceeded = !_isDisposed &&
+        handoffSucceeded =
+            !_isDisposed &&
             interruptGen == _playbackInterruptGeneration &&
             _stateController.value.lastError == null;
       } finally {
-        if (!handoffSucceeded &&
+        if (expectedLoadGen == _loadGeneration &&
+            crossfadeGen == _crossfadeGeneration &&
+            !handoffSucceeded &&
             !_isDisposed &&
             !_isSleepFading &&
             _pendingFadeInGeneration == null &&
@@ -3860,7 +3940,10 @@ class AudioPlayerService {
       step++;
       final t = (step / safeSteps).clamp(0.0, 1.0);
       final eased = 0.5 - 0.5 * math.cos(math.pi * t);
-      _crossfadeEnvelope = (safeFrom + (safeTo - safeFrom) * eased).clamp(0.0, 1.0);
+      _crossfadeEnvelope = (safeFrom + (safeTo - safeFrom) * eased).clamp(
+        0.0,
+        1.0,
+      );
       unawaited(_applyEffectiveVolumeAndLoudness());
 
       if (step >= safeSteps) {
@@ -3939,8 +4022,7 @@ class AudioPlayerService {
     int? generation,
     bool smoothCurve = true,
   }) async {
-    if (_isDisposed ||
-        (generation != null && generation != _loadGeneration)) {
+    if (_isDisposed || (generation != null && generation != _loadGeneration)) {
       return;
     }
     final safeFrom = from.isFinite ? from.clamp(0.0, 1.0) : _baseVolume;
@@ -4039,10 +4121,7 @@ class AudioPlayerService {
   }
 
   void _recordRecentSmartQueueSong(Song song) {
-    final keys = [
-      'id:${song.id}',
-      _songDedupKey(song),
-    ];
+    final keys = ['id:${song.id}', _songDedupKey(song)];
     for (final k in keys) {
       _recentSmartQueueKeys.remove(k);
       _recentSmartQueueKeys.add(k);
@@ -4079,8 +4158,11 @@ class AudioPlayerService {
   }
 
   Future<int> _runSmartQueueFetch({
-    required Future<List<Song>> Function(Song currentSong, List<Song> currentQueue)
-        resolver,
+    required Future<List<Song>> Function(
+      Song currentSong,
+      List<Song> currentQueue,
+    )
+    resolver,
     required Song forSong,
     required int generation,
   }) async {
@@ -4304,7 +4386,10 @@ class AudioPlayerService {
       } else {
         return;
       }
-      if (list.isEmpty || _hasUserInteraction || _isDisposed || _queue.isNotEmpty) {
+      if (list.isEmpty ||
+          _hasUserInteraction ||
+          _isDisposed ||
+          _queue.isNotEmpty) {
         return;
       }
       final savedIdx = resolvedSavedIdx.clamp(0, list.length - 1);
@@ -4321,8 +4406,9 @@ class AudioPlayerService {
       final restoredSong = list[savedIdx];
       if (restoredSong.filePath.startsWith('ytm://')) {
         // Offline-first: do NOT eagerly resolve online YTM stream on cold start.
-        _pendingRestorePositionMs =
-            (_resumePlayback && savedPosMs > 0) ? savedPosMs : null;
+        _pendingRestorePositionMs = (_resumePlayback && savedPosMs > 0)
+            ? savedPosMs
+            : null;
         _emitState(
           _stateController.value.copyWith(
             queue: List.unmodifiable(_queue),
@@ -4363,8 +4449,9 @@ class AudioPlayerService {
     _emitState(
       s.copyWith(
         queue: List.unmodifiable(_queue),
-        currentIndex:
-            _queue.isEmpty ? 0 : s.currentIndex.clamp(0, _queue.length - 1),
+        currentIndex: _queue.isEmpty
+            ? 0
+            : s.currentIndex.clamp(0, _queue.length - 1),
       ),
     );
     unawaited(_saveQueueState());
@@ -4373,6 +4460,7 @@ class AudioPlayerService {
   Future<void> _handlePlaybackComplete() async {
     final s = _stateController.value;
     if (!_willAutoAdvanceOnComplete(s)) {
+      SleepTimerService.instance.clearStopAfterCurrentSong();
       _clearTrackTransition();
       _cancelCrossfade(resetEnvelope: true);
       try {
@@ -4449,7 +4537,8 @@ class AudioPlayerService {
     final current = _stateController.value;
     final currentIdx = current.currentIndex.clamp(0, _queue.length - 1);
     final currentSong = current.currentSong ?? _queue[currentIdx];
-    final currentWasYtm = currentSong.filePath.startsWith('ytm://') ||
+    final currentWasYtm =
+        currentSong.filePath.startsWith('ytm://') ||
         currentSong.id.startsWith('ytm_');
 
     final remaining = <Song>[];
@@ -4560,5 +4649,6 @@ class AudioPlayerService {
     _sponsorSegmentsController.close();
     _ownedSponsorBlockService?.close();
     _ownedSponsorBlockService = null;
+    SleepTimerService.instance.dispose();
   }
 }

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:just_audio/just_audio.dart' show ProcessingState;
 
 import '../../../models/song.dart';
@@ -54,6 +55,9 @@ class PawsMediaSessionService {
   static PawsMediaBrowseDelegate? _pendingBrowseDelegate;
   static Future<void>? _initFuture;
 
+  @visibleForTesting
+  static Future<PawsAudioHandler> Function()? initForTesting;
+
   static PawsAudioHandler? get handler => _handler;
   static bool get isInitialized => _handler != null;
 
@@ -95,6 +99,11 @@ class PawsMediaSessionService {
     AudioPlayerService? playerService,
     NotificationArtworkResolver? artworkResolver,
   }) async {
+    final testInitializer = initForTesting;
+    if (testInitializer != null) {
+      _handler = await testInitializer();
+      return;
+    }
     if (Platform.environment.containsKey('FLUTTER_TEST')) {
       return;
     }
@@ -144,8 +153,7 @@ class PawsMediaSessionService {
 ///   directly into [AudioPlayerService].
 /// - Every state/metadata/artwork/queue/settings change in [AudioPlayerService]
 ///   updates MediaSession without emitting redundant position IPC traffic.
-class PawsAudioHandler extends BaseAudioHandler
-    with QueueHandler, SeekHandler {
+class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   static const String browseRootRecent = 'paws_root_recent';
   static const String browseRootFavorites = 'paws_root_favorites';
   static const String browseRootPlaylists = 'paws_root_playlists';
@@ -161,10 +169,10 @@ class PawsAudioHandler extends BaseAudioHandler
     this.rewindInterval = const Duration(seconds: 10),
     this.maxQueueWindow = 50,
     DateTime Function()? clock,
-  })  : _playerService = playerService ?? AudioPlayerService.instance,
-        _artworkResolver =
-            artworkResolver ?? NotificationArtworkResolver.instance,
-        _clock = clock ?? DateTime.now {
+  }) : _playerService = playerService ?? AudioPlayerService.instance,
+       _artworkResolver =
+           artworkResolver ?? NotificationArtworkResolver.instance,
+       _clock = clock ?? DateTime.now {
     _browseDelegate = browseDelegate;
     _bindStreams();
   }
@@ -177,6 +185,7 @@ class PawsAudioHandler extends BaseAudioHandler
   void setBrowseDelegate(PawsMediaBrowseDelegate? delegate) {
     _browseDelegate = delegate;
   }
+
   final Duration rewindInterval;
   final int maxQueueWindow;
   final DateTime Function() _clock;
@@ -203,9 +212,7 @@ class PawsAudioHandler extends BaseAudioHandler
 
   void _bindStreams() {
     _enableNotification = _playerService.enableNotification;
-    _subscriptions.add(
-      _playerService.stateStream.listen(_handlePlayerState),
-    );
+    _subscriptions.add(_playerService.stateStream.listen(_handlePlayerState));
     _subscriptions.add(
       _playerService.enableNotificationStream.listen((enabled) {
         if (_disposed || _enableNotification == enabled) return;
@@ -215,7 +222,10 @@ class PawsAudioHandler extends BaseAudioHandler
         }
         _lastMediaIdentity = null;
         _lastQueueSignature = null;
-        _handlePlayerState(_playerService.currentState, forcePlaybackSync: true);
+        _handlePlayerState(
+          _playerService.currentState,
+          forcePlaybackSync: true,
+        );
       }),
     );
     _handlePlayerState(_playerService.currentState, forcePlaybackSync: true);
@@ -302,21 +312,17 @@ class PawsAudioHandler extends BaseAudioHandler
     final resolvedDuration = song.duration > 0
         ? Duration(milliseconds: song.duration)
         : (durationOverride != null && durationOverride > Duration.zero
-            ? durationOverride
-            : null);
+              ? durationOverride
+              : null);
 
     if (!_enableNotification) {
-      return MediaItem(
-        id: song.id,
-        title: 'Pawse',
-        duration: resolvedDuration,
-      );
+      return MediaItem(id: song.id, title: 'Pawse', duration: resolvedDuration);
     }
 
-    final cleanArtist =
-        song.artist.trim().isNotEmpty ? song.artist.trim() : null;
-    final cleanAlbum =
-        song.album.trim().isNotEmpty ? song.album.trim() : null;
+    final cleanArtist = song.artist.trim().isNotEmpty
+        ? song.artist.trim()
+        : null;
+    final cleanAlbum = song.album.trim().isNotEmpty ? song.album.trim() : null;
 
     return MediaItem(
       id: song.id,
@@ -402,8 +408,7 @@ class PawsAudioHandler extends BaseAudioHandler
 
     final currentArtUri = mediaItem.valueOrNull?.artUri;
     final currentExtras = mediaItem.valueOrNull?.extras;
-    final nextExtras =
-        resolved.extras.isNotEmpty ? resolved.extras : null;
+    final nextExtras = resolved.extras.isNotEmpty ? resolved.extras : null;
     if (currentArtUri == resolved.artUri &&
         _mapsEqual(currentExtras, nextExtras)) {
       return;
@@ -411,8 +416,8 @@ class PawsAudioHandler extends BaseAudioHandler
 
     final effectiveArtist =
         (_liveLyricSongId == song.id && _liveLyricLine != null)
-            ? _liveLyricLine
-            : baseItem.artist;
+        ? _liveLyricLine
+        : baseItem.artist;
 
     mediaItem.add(
       MediaItem(
@@ -570,10 +575,7 @@ class PawsAudioHandler extends BaseAudioHandler
     queue.add(windowItems);
   }
 
-  void _syncPlaybackState(
-    PlayerStateModel state, {
-    bool force = false,
-  }) {
+  void _syncPlaybackState(PlayerStateModel state, {bool force = false}) {
     final isTransitioning = state.isTransitioningTrack;
     final hasNext = _playerService.hasNextTrack;
     final rawProcessingState = _mapProcessingState(state.processingState);
@@ -581,12 +583,14 @@ class PawsAudioHandler extends BaseAudioHandler
     // track handoffs (completed -> loading/buffering -> ready/playing) by
     // reporting active buffering + playing: true instead of a transient
     // completed/paused drop that triggers stopForeground(false).
-    final processingState = isTransitioning &&
+    final processingState =
+        isTransitioning &&
             (rawProcessingState == AudioProcessingState.completed ||
                 rawProcessingState == AudioProcessingState.idle)
         ? AudioProcessingState.buffering
         : rawProcessingState;
-    final playing = isTransitioning ||
+    final playing =
+        isTransitioning ||
         (state.isPlaying &&
             processingState != AudioProcessingState.idle &&
             processingState != AudioProcessingState.completed);
@@ -601,13 +605,16 @@ class PawsAudioHandler extends BaseAudioHandler
     final repeatMode = _mapRepeatMode(state.repeatMode);
     final shuffleMode = _mapShuffleMode(state.shuffleMode);
     final maxWindowIdx = math.max(0, queue.value.length - 1);
-    final mappedQueueIdx =
-        (state.currentIndex - _queueWindowOffset).clamp(0, maxWindowIdx);
+    final mappedQueueIdx = (state.currentIndex - _queueWindowOffset).clamp(
+      0,
+      maxWindowIdx,
+    );
     final now = _clock();
 
     final prev = _lastBroadcastPlaybackState;
     if (!force && prev != null && _lastNotificationVisible) {
-      final nonPositionUnchanged = prev.processingState == processingState &&
+      final nonPositionUnchanged =
+          prev.processingState == processingState &&
           prev.playing == playing &&
           _controlsEqual(prev.controls, controls) &&
           prev.speed == state.speed &&
@@ -621,11 +628,13 @@ class PawsAudioHandler extends BaseAudioHandler
             : now.difference(_lastPlaybackBroadcastAt!).inMilliseconds;
         final expectedPosMs = prev.playing
             ? prev.updatePosition.inMilliseconds +
-                (elapsedMs * prev.speed).round()
+                  (elapsedMs * prev.speed).round()
             : prev.updatePosition.inMilliseconds;
-        final posDeltaMs = (state.position.inMilliseconds - expectedPosMs).abs();
-        final bufferedDeltaMs =
-            (state.bufferedPosition - prev.bufferedPosition).inMilliseconds.abs();
+        final posDeltaMs = (state.position.inMilliseconds - expectedPosMs)
+            .abs();
+        final bufferedDeltaMs = (state.bufferedPosition - prev.bufferedPosition)
+            .inMilliseconds
+            .abs();
 
         // While paused, propagate discrete position changes (e.g. cold-start
         // queue/position restore or manual seek) immediately; only throttle
@@ -694,8 +703,7 @@ class PawsAudioHandler extends BaseAudioHandler
       AudioServiceRepeatMode.none => RepeatMode.off,
       AudioServiceRepeatMode.one => RepeatMode.one,
       AudioServiceRepeatMode.all ||
-      AudioServiceRepeatMode.group =>
-        RepeatMode.all,
+      AudioServiceRepeatMode.group => RepeatMode.all,
     };
   }
 
@@ -714,10 +722,7 @@ class PawsAudioHandler extends BaseAudioHandler
     return true;
   }
 
-  static bool _mapsEqual(
-    Map<String, dynamic>? a,
-    Map<String, dynamic>? b,
-  ) {
+  static bool _mapsEqual(Map<String, dynamic>? a, Map<String, dynamic>? b) {
     if (identical(a, b)) return true;
     if (a == null || b == null) return a == b;
     if (a.length != b.length) return false;
@@ -771,26 +776,10 @@ class PawsAudioHandler extends BaseAudioHandler
 
     if (parentMediaId == AudioService.browsableRootId) {
       return const <MediaItem>[
-        MediaItem(
-          id: browseRootRecent,
-          title: 'Recent',
-          playable: false,
-        ),
-        MediaItem(
-          id: browseRootFavorites,
-          title: 'Favorites',
-          playable: false,
-        ),
-        MediaItem(
-          id: browseRootPlaylists,
-          title: 'Playlists',
-          playable: false,
-        ),
-        MediaItem(
-          id: browseRootLibrary,
-          title: 'Library',
-          playable: false,
-        ),
+        MediaItem(id: browseRootRecent, title: 'Recent', playable: false),
+        MediaItem(id: browseRootFavorites, title: 'Favorites', playable: false),
+        MediaItem(id: browseRootPlaylists, title: 'Playlists', playable: false),
+        MediaItem(id: browseRootLibrary, title: 'Library', playable: false),
       ];
     }
 
@@ -989,7 +978,8 @@ class PawsAudioHandler extends BaseAudioHandler
   @override
   Future<void> skipToQueueItem(int index) async {
     final realIndex = _queueWindowOffset + index;
-    if (realIndex < 0 || realIndex >= _playerService.currentState.queue.length) {
+    if (realIndex < 0 ||
+        realIndex >= _playerService.currentState.queue.length) {
       return;
     }
     await _playerService.playIndex(realIndex);
