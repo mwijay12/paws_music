@@ -103,6 +103,14 @@ jobs:
           fi
           exit "$rc"
 
+      - name: Upload Flutter test log artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: flutter-test-log
+          path: /tmp/flutter-test.log
+          if-no-files-found: ignore
+
       - name: Enforce Flutter coverage threshold
         run: python3 scripts/ci/check_coverage.py --lcov coverage/lcov.info --threshold 60 --json-out coverage/coverage-summary.json
 
