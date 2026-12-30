@@ -28,6 +28,8 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - **Shorts loading hardening:** video initialization is bounded by a 12-second timeout (downloaded videos with unusual codecs previously spun forever), the loading state shows a proper placeholder instead of a bare spinner, and tapping a failed video retries playback.
 - **Artist pictures logic:** artist header artwork now picks the artwork shared by the most songs instead of the first by title, and when no artwork exists the common person-icon placeholder is replaced by a per-artist violet-to-cyan initials avatar distinct for every artist.
 - **Double-back-to-exit:** at main-tab roots, the first back press shows "Press back again to exit" (EN/VI); a second press within 2 seconds exits the app. Inner routes keep normal back behaviour.
+- **Mosix-inspired Home & Library polish:** new "Top Picks for You" banner shelf on Home (wide artwork cards with glass play badges, built from most played / recent / favorites / freshly added local songs) and animated "Mixes for You" cards on Home and Library (Your Top Mix, Favorites Mix, Fresh Mix) with a sweeping glass shine; both use staggered fade/slide entrances, respect reduced-motion, and collapse when the local library is empty.
+- **Premium first-run onboarding:** splash now routes first launch into a 4-page glass tour (welcome with the equalizer-A logo, on-device music incl. SnapTube Audio downloads, YouTube Music, Shorts & synced lyrics) with animated dots and gradient CTA; finishing saves the seen-flag, requests audio permission and lands on Home. Widget tests keep the direct-to-Home path.
 
 ---
 

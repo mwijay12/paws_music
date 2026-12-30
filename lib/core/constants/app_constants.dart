@@ -2,10 +2,16 @@ import 'package:flutter/material.dart';
 
 abstract final class AppConstants {
   static const String appVersion = '3.0.0';
+
+  /// SharedPreferences flag: true once the first-run onboarding
+  /// flow has been completed (checked by the splash screen).
+  static const String onboardingCompletedKey =
+      'audenic_onboarding_completed_v1';
 }
 
 abstract final class AppRoutes {
   static const splash = '/splash';
+  static const onboarding = '/onboarding';
   static const home = '/';
   static const explore = '/explore';
   static const radio = '/radio';

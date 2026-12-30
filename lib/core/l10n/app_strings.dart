@@ -91,6 +91,22 @@ class AppStrings {
   final String recentlyAdded;
   final String favorites;
   final String mostPlayed;
+  final String topPicksForYou;
+  final String mixesForYou;
+  final String yourTopMix;
+  final String favoritesMix;
+  final String freshMix;
+  final String onboardingWelcomeTitle;
+  final String onboardingWelcomeBody;
+  final String onboardingMusicTitle;
+  final String onboardingMusicBody;
+  final String onboardingStreamTitle;
+  final String onboardingStreamBody;
+  final String onboardingPerksTitle;
+  final String onboardingPerksBody;
+  final String onboardingSkip;
+  final String onboardingNext;
+  final String onboardingGetStarted;
   final String exploreTitle;
   final String tabYouTubeMusic;
   final String tabDiscover;
@@ -553,6 +569,26 @@ class AppStrings {
         recentlyAdded = 'Recently Added',
         favorites = 'Favorites',
         mostPlayed = 'Most Played',
+        topPicksForYou = 'Top Picks for You',
+        mixesForYou = 'Mixes for You',
+        yourTopMix = 'Your Top Mix',
+        favoritesMix = 'Favorites Mix',
+        freshMix = 'Fresh Mix',
+        onboardingWelcomeTitle = 'Welcome to Audenic Music',
+        onboardingWelcomeBody =
+            'Your local music, YouTube Music, radio and vertical Shorts in one premium player.',
+        onboardingMusicTitle = 'Your music, right on this phone',
+        onboardingMusicBody =
+            'Songs on this device — including your SnapTube Audio downloads with their .lrc lyrics — are found automatically.',
+        onboardingStreamTitle = 'YouTube Music, built in',
+        onboardingStreamBody =
+            'Stream and download from YouTube Music, save favorites and sync playlists with your account.',
+        onboardingPerksTitle = 'Shorts & synced lyrics',
+        onboardingPerksBody =
+            'Watch vertical Shorts from your downloads and sing along to fast, animated synced lyrics.',
+        onboardingSkip = 'Skip',
+        onboardingNext = 'Next',
+        onboardingGetStarted = 'Get Started',
         exploreTitle = 'Explore',
         tabYouTubeMusic = 'YouTube Music',
         tabDiscover = 'Discover',
@@ -1079,6 +1115,26 @@ class AppStrings {
         recentlyAdded = 'Mới thêm',
         favorites = 'Yêu thích',
         mostPlayed = 'Nghe nhiều nhất',
+        topPicksForYou = 'Tuyển chọn cho bạn',
+        mixesForYou = 'Bản phối cho bạn',
+        yourTopMix = 'Mix thịnh hành của bạn',
+        favoritesMix = 'Mix yêu thích',
+        freshMix = 'Mix mới',
+        onboardingWelcomeTitle = 'Chào mừng đến với Audenic Music',
+        onboardingWelcomeBody =
+            'Nhạc trên máy, YouTube Music, radio và Shorts dọc — tất cả trong một trình phát cao cấp.',
+        onboardingMusicTitle = 'Nhạc của bạn, ngay trên điện thoại này',
+        onboardingMusicBody =
+            'Các bài hát trên thiết bị — gồm cả nhạc tải từ SnapTube Audio kèm lời .lrc — sẽ được tìm tự động.',
+        onboardingStreamTitle = 'YouTube Music tích hợp sẵn',
+        onboardingStreamBody =
+            'Nghe và tải nhạc từ YouTube Music, lưu yêu thích và đồng bộ danh sách phát với tài khoản của bạn.',
+        onboardingPerksTitle = 'Shorts & lời nhạc đồng bộ',
+        onboardingPerksBody =
+            'Xem Shorts dọc từ video đã tải và hát theo lời nhạc đồng bộ nhanh, có hoạt ảnh.',
+        onboardingSkip = 'Bỏ qua',
+        onboardingNext = 'Tiếp',
+        onboardingGetStarted = 'Bắt đầu',
         exploreTitle = 'Khám phá',
         tabYouTubeMusic = 'YouTube Music',
         tabDiscover = 'Khám phá',

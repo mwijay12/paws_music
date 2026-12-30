@@ -30,6 +30,7 @@ import '../../widgets/empty_state_view.dart';
 import '../../widgets/error_state_view.dart';
 import '../../widgets/loading_skeletons.dart';
 import '../../widgets/song_list_tile.dart';
+import '../../widgets/top_picks_widgets.dart';
 
 enum _LibraryFilter { all, playlists, artists, albums, songs }
 
@@ -1176,6 +1177,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                 ),
               ),
             ),
+
+            // Animated local mixes (Mosix-inspired) — only on the
+            // clean "All" view, never while searching/filtering.
+            if (_selectedFilter == _LibraryFilter.all &&
+                queryLower.isEmpty) ...[
+              const SliverToBoxAdapter(child: MixesForYouSection()),
+              const SliverToBoxAdapter(child: SizedBox(height: 18)),
+            ],
 
             // Content per filter (lazy slivers)
             if (_selectedFilter == _LibraryFilter.all ||

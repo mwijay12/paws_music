@@ -17,6 +17,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../widgets/error_state_view.dart';
 import '../../widgets/loading_skeletons.dart';
+import '../../widgets/top_picks_widgets.dart';
 import '../../widgets/ytm_feed_widgets.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -193,6 +194,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   ),
                 ),
               ),
+            // Local-library discovery (Mosix-inspired): Top Picks
+            // banners + animated mixes. Collapses to nothing when
+            // the on-device library is empty or still loading.
+            SliverToBoxAdapter(
+              child: TopPicksForYouSection(
+                onSongTap: _playSongAndOpenPlayer,
+              ),
+            ),
+            const SliverToBoxAdapter(child: MixesForYouSection()),
             if (isInitialLoading)
               const SliverToBoxAdapter(
                 child: Padding(

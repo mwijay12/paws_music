@@ -43,6 +43,7 @@ import '../../screens/settings/settings_screen.dart';
 import '../../screens/shorts/shorts_screen.dart';
 import '../../screens/song_details/song_details_screen.dart';
 import '../../screens/splash/splash_screen.dart';
+import '../../screens/onboarding/onboarding_screen.dart';
 import '../../screens/statistics/listening_recap_screen.dart';
 import '../../screens/statistics/statistics_screen.dart';
 import '../constants/app_constants.dart';
@@ -180,6 +181,10 @@ class AppRouter {
       GoRoute(
         path: AppRoutes.splash,
         builder: (context, state) => const SplashScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.onboarding,
+        builder: (context, state) => const OnboardingScreen(),
       ),
       ShellRoute(
         builder: (context, state, child) => AppShell(child: child),

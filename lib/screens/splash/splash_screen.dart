@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/l10n/app_strings.dart';
@@ -187,7 +188,28 @@ class _SplashScreenState extends State<SplashScreen>
     _didNavigate = true;
     _navigationTimer?.cancel();
     _pulseStartTimer?.cancel();
-    context.go(AppRoutes.home);
+    // Widget tests and the fast paths must land on Home exactly as
+    // before; the onboarding detour is a production first-run only.
+    if (_isTestEnv) {
+      context.go(AppRoutes.home);
+      return;
+    }
+    unawaited(_goToPostSplashDestination());
+  }
+
+  /// First launch (Mosix-style premium onboarding) routes to the
+  /// tour; every later launch goes straight Home. Any failure to
+  /// read the flag falls back to Home so nobody gets stuck.
+  Future<void> _goToPostSplashDestination() async {
+    var completed = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      completed = prefs.getBool(AppConstants.onboardingCompletedKey) ?? false;
+    } catch (_) {
+      completed = true;
+    }
+    if (!mounted) return;
+    context.go(completed ? AppRoutes.home : AppRoutes.onboarding);
   }
 
   bool _isVietnamese(BuildContext context) {
