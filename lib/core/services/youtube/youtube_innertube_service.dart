@@ -497,7 +497,17 @@ class YouTubeInnerTubeService {
     return text.contains('permission');
   }
 
-  Duration _computeRetryDelay(int attempt) {
+  Duration _computeRetryDelay(int attempt, {String? retryAfterHeader}) {
+    if (retryAfterHeader != null && retryAfterHeader.trim().isNotEmpty) {
+      final seconds = int.tryParse(retryAfterHeader.trim());
+      if (seconds != null) {
+        if (seconds <= 0) return Duration.zero;
+        final d = Duration(seconds: seconds);
+        return d > const Duration(seconds: 10)
+            ? const Duration(seconds: 10)
+            : d;
+      }
+    }
     final base = retryBaseDelays[attempt.clamp(0, retryBaseDelays.length - 1)];
     final jitterFactor = _jitterFn().clamp(0.0, 1.0);
     final jitterMs = (base.inMilliseconds * 0.25 * jitterFactor).round();
@@ -733,22 +743,53 @@ class YouTubeInnerTubeService {
     };
 
     final uri = _buildEndpointUri(endpoint, queryParams: queryParams);
-    final response = await _client
-        .post(uri, headers: headers, body: jsonEncode(payload))
-        .timeout(const Duration(seconds: 15));
+    final encodedPayload = jsonEncode(payload);
 
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw YouTubeInnerTubeException(
-        'YouTube Music public request failed (${response.statusCode}).',
-        statusCode: response.statusCode,
-      );
+    for (var attempt = 0; attempt <= retryBaseDelays.length; attempt++) {
+      final response = await _client
+          .post(uri, headers: headers, body: encodedPayload)
+          .timeout(const Duration(seconds: 15));
+
+      if (response.statusCode == 429 ||
+          response.statusCode == 502 ||
+          response.statusCode == 503 ||
+          response.statusCode == 504) {
+        if (attempt < retryBaseDelays.length) {
+          final delay = _computeRetryDelay(
+            attempt,
+            retryAfterHeader:
+                response.statusCode == 429 ? response.headers['retry-after'] : null,
+          );
+          if (delay > Duration.zero) {
+            await _delayFn(delay);
+          }
+          continue;
+        }
+        throw YouTubeInnerTubeException(
+          'YouTube Music public request failed (${response.statusCode}).',
+          statusCode: response.statusCode,
+        );
+      }
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw YouTubeInnerTubeException(
+          'YouTube Music public request failed (${response.statusCode}).',
+          statusCode: response.statusCode,
+        );
+      }
+
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is! Map<String, dynamic>) {
+        throw const YouTubeInnerTubeException(
+          'Invalid InnerTube JSON response.',
+        );
+      }
+      return decoded;
     }
 
-    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-    if (decoded is! Map<String, dynamic>) {
-      throw const YouTubeInnerTubeException('Invalid InnerTube JSON response.');
-    }
-    return decoded;
+    throw const YouTubeInnerTubeException(
+      'YouTube Music public request failed after retries.',
+    );
   }
 
   /// Performs an anonymous YouTube Music `WEB_REMIX` search so unsigned users
@@ -1001,11 +1042,17 @@ class YouTubeInnerTubeService {
         );
       }
 
-      if (response.statusCode == 502 ||
+      if (response.statusCode == 429 ||
+          response.statusCode == 500 ||
+          response.statusCode == 502 ||
           response.statusCode == 503 ||
           response.statusCode == 504) {
         if (attempt < retryBaseDelays.length) {
-          final delay = _computeRetryDelay(attempt);
+          final delay = _computeRetryDelay(
+            attempt,
+            retryAfterHeader:
+                response.statusCode == 429 ? response.headers['retry-after'] : null,
+          );
           if (delay > Duration.zero) {
             await _delayFn(delay);
           }

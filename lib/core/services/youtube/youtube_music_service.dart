@@ -178,7 +178,7 @@ class _CachedSongListEntry {
   final List<Song> songs;
   final DateTime expiresAt;
 
-  bool get isValid => DateTime.now().isBefore(expiresAt);
+  bool isValidAt(DateTime now) => now.isBefore(expiresAt);
 }
 
 class _SolverExecutionException implements Exception {
@@ -364,6 +364,9 @@ class YouTubeMusicService {
 
   @visibleForTesting
   int get streamCacheLengthForTest => _streamCache.length;
+
+  @visibleForTesting
+  Set<String> get streamCacheKeysForTest => _streamCache.keys.toSet();
 
   @visibleForTesting
   int get quickPicksCacheLengthForTest => _quickPicksCache.length;
@@ -773,9 +776,9 @@ class YouTubeMusicService {
   }
 
   void sweepExpiredCaches() {
-    final now = DateTime.now();
+    final now = _nowFn();
     _streamCache.removeWhere((_, entry) => !now.isBefore(entry.expiresAt));
-    _quickPicksCache.removeWhere((_, entry) => !entry.isValid);
+    _quickPicksCache.removeWhere((_, entry) => !entry.isValidAt(now));
     if (_visitorDataExpiresAt != null && !now.isBefore(_visitorDataExpiresAt!)) {
       _visitorData = null;
       _visitorDataExpiresAt = null;
@@ -783,7 +786,7 @@ class YouTubeMusicService {
   }
 
   void _cacheStream(String key, ResolvedAudioStream stream) {
-    final now = DateTime.now();
+    final now = _nowFn();
     sweepExpiredCaches();
     final effectiveExpiry =
         stream.expiresAt ?? computeEffectiveStreamExpiry(stream.url, now: now);
@@ -824,8 +827,9 @@ class YouTubeMusicService {
   }
 
   Future<List<Song>> getQuickPicks(String category) async {
+    final now = _nowFn();
     final cached = _quickPicksCache[category];
-    if (cached != null && cached.isValid) {
+    if (cached != null && cached.isValidAt(now)) {
       // Refresh LRU position
       _quickPicksCache.remove(category);
       _quickPicksCache[category] = cached;
@@ -833,11 +837,12 @@ class YouTubeMusicService {
     }
     final query = quickPickQueries[category] ?? '$category music';
     final songs = await searchTracks(query, limit: 15);
-    _quickPicksCache.removeWhere((_, entry) => !entry.isValid);
+    final cacheNow = _nowFn();
+    _quickPicksCache.removeWhere((_, entry) => !entry.isValidAt(cacheNow));
     _quickPicksCache.remove(category);
     _quickPicksCache[category] = _CachedSongListEntry(
       songs,
-      DateTime.now().add(const Duration(minutes: 15)),
+      cacheNow.add(const Duration(minutes: 15)),
     );
     while (_quickPicksCache.length > _maxQuickPicksCacheEntries) {
       _quickPicksCache.remove(_quickPicksCache.keys.first);
@@ -1438,20 +1443,45 @@ class YouTubeMusicService {
       }
     }
 
-    final authScope = isPremium
-        ? 'premium'
-        : ((useAuthHeaders && activeSession != null) ? 'auth' : 'anon');
-    final cacheKey =
-        '${videoId}_${quality.name}_${authScope}_${effectivePreferNonDrc ? 'nodrc' : 'drc'}_${locale.hl}_${locale.gl}';
+    final drcTag = effectivePreferNonDrc ? 'nodrc' : 'drc';
+    final anonCacheKey =
+        '${videoId}_${quality.name}_anon_${drcTag}_${locale.hl}_${locale.gl}';
+    final authCacheKey = activeSession != null
+        ? '${videoId}_${quality.name}_auth_${activeSession.authUser}_${activeSession.pageId ?? ''}_${drcTag}_${locale.hl}_${locale.gl}'
+        : null;
+    final premiumCacheKey = (isPremium && activeSession != null)
+        ? '${videoId}_${quality.name}_premium_${activeSession.authUser}_${activeSession.pageId ?? ''}_${drcTag}_${locale.hl}_${locale.gl}'
+        : null;
+
+    ResolvedAudioStream? lookupStreamCache(String key) {
+      final cached = _streamCache[key];
+      if (cached != null && _nowFn().isBefore(cached.expiresAt)) {
+        _streamCache.remove(key);
+        _streamCache[key] = cached;
+        return cached.stream;
+      }
+      return null;
+    }
+
     if (forceRefresh) {
-      _streamCache.remove(cacheKey);
+      _streamCache.remove(anonCacheKey);
+      if (authCacheKey != null) _streamCache.remove(authCacheKey);
+      if (premiumCacheKey != null) _streamCache.remove(premiumCacheKey);
     } else {
       sweepExpiredCaches();
-      final cached = _streamCache[cacheKey];
-      if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
-        _streamCache.remove(cacheKey);
-        _streamCache[cacheKey] = cached;
-        return cached.stream;
+      if (premiumCacheKey != null) {
+        final cached = lookupStreamCache(premiumCacheKey);
+        if (cached != null) return cached;
+      } else if (useAuthHeaders && authCacheKey != null) {
+        final cached = lookupStreamCache(authCacheKey);
+        if (cached != null) return cached;
+      } else {
+        final cachedAnon = lookupStreamCache(anonCacheKey);
+        if (cachedAnon != null) return cachedAnon;
+        if (authCacheKey != null) {
+          final cachedAuth = lookupStreamCache(authCacheKey);
+          if (cachedAuth != null) return cachedAuth;
+        }
       }
     }
 
@@ -1476,7 +1506,7 @@ class YouTubeMusicService {
         cancelToken: cancelToken,
       );
       if (premiumResolved != null) {
-        _cacheStream(cacheKey, premiumResolved);
+        _cacheStream(premiumCacheKey!, premiumResolved);
         return premiumResolved;
       }
     }
@@ -1500,7 +1530,7 @@ class YouTubeMusicService {
           cancelToken: cancelToken,
         );
         if (authedResolved != null) {
-          _cacheStream(cacheKey, authedResolved);
+          _cacheStream(authCacheKey!, authedResolved);
           return authedResolved;
         }
       } on YouTubeStreamException catch (e) {
@@ -1526,7 +1556,7 @@ class YouTubeMusicService {
           cancelToken: cancelToken,
         );
         if (visionResolved != null) {
-          _cacheStream(cacheKey, visionResolved);
+          _cacheStream(anonCacheKey, visionResolved);
           return visionResolved;
         }
       } on YouTubeStreamException catch (e) {
@@ -1547,7 +1577,7 @@ class YouTubeMusicService {
               cancelToken: cancelToken,
             );
             if (tvResolved != null) {
-              _cacheStream(cacheKey, tvResolved);
+              _cacheStream(authCacheKey!, tvResolved);
               return tvResolved;
             }
           }
@@ -1568,7 +1598,7 @@ class YouTubeMusicService {
                 cancelToken: cancelToken,
               );
               if (authedFallback != null) {
-                _cacheStream(cacheKey, authedFallback);
+                _cacheStream(authCacheKey!, authedFallback);
                 return authedFallback;
               }
             } on YouTubeStreamException catch (authErr) {
@@ -1608,7 +1638,7 @@ class YouTubeMusicService {
         cancelToken: cancelToken,
       );
       if (iosProducerResolved != null) {
-        _cacheStream(cacheKey, iosProducerResolved);
+        _cacheStream(anonCacheKey, iosProducerResolved);
         return iosProducerResolved;
       }
     } on YouTubeStreamException catch (e) {
@@ -1681,9 +1711,9 @@ class YouTubeMusicService {
             contentLength: candidate.size.totalBytes,
             mimeType: containerName == 'webm' ? 'audio/webm' : 'audio/mp4',
             requiresProxy: true,
-            expiresAt: computeEffectiveStreamExpiry(urlStr),
+            expiresAt: computeEffectiveStreamExpiry(urlStr, now: _nowFn()),
           );
-          _cacheStream(cacheKey, resolved);
+          _cacheStream(anonCacheKey, resolved);
           return resolved;
         }
         _logStreamDiag('fallback $videoId exhausted ${candidates.length} candidates for ${clients.first.payload['context']?['client']?['clientName']}');
@@ -1749,7 +1779,7 @@ class YouTubeMusicService {
       if (attempt < maxRetries) {
         final delay = _computeBackoffDelay(attempt, resp);
         if (delay > Duration.zero) {
-          await _delayFn(delay);
+          await _cancellableDelay(delay, cancelToken);
         }
         continue;
       }
@@ -2170,6 +2200,7 @@ class YouTubeMusicService {
           expiresAt: computeEffectiveStreamExpiry(
             resolvedUrl,
             expiresInSeconds: expiresInSeconds,
+            now: _nowFn(),
           ),
         );
       }
@@ -2346,6 +2377,7 @@ class YouTubeMusicService {
           expiresAt: computeEffectiveStreamExpiry(
             resolvedUrl,
             expiresInSeconds: expiresInSeconds,
+            now: _nowFn(),
           ),
         );
       }
@@ -2377,7 +2409,7 @@ class YouTubeMusicService {
     if (cached != null &&
         cached.isNotEmpty &&
         expiresAt != null &&
-        DateTime.now().isBefore(expiresAt)) {
+        _nowFn().isBefore(expiresAt)) {
       return cached;
     }
 
@@ -2414,7 +2446,7 @@ class YouTubeMusicService {
         return null;
       }
       _visitorData = vd;
-      _visitorDataExpiresAt = DateTime.now().add(const Duration(minutes: 30));
+      _visitorDataExpiresAt = _nowFn().add(const Duration(minutes: 30));
       return vd;
     } catch (e) {
       _logStreamDiag('visitor_id error: ${e.runtimeType}: $e');
@@ -2578,7 +2610,8 @@ class YouTubeMusicService {
         return null;
       }
 
-      final json = jsonDecode(resp.body) as Map<String, dynamic>;
+      final json = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true))
+          as Map<String, dynamic>;
       const cdnHeaders = {
         'User-Agent': _iosProducerUserAgent,
         'Accept-Encoding': 'identity',
@@ -2697,6 +2730,7 @@ class YouTubeMusicService {
         expiresAt: computeEffectiveStreamExpiry(
           rawUrl,
           expiresInSeconds: expiresInSeconds,
+          now: _nowFn(),
         ),
       );
     }
@@ -2751,6 +2785,7 @@ class YouTubeMusicService {
             expiresAt: computeEffectiveStreamExpiry(
               resolvedHlsUrl,
               expiresInSeconds: expiresInSeconds,
+              now: _nowFn(),
             ),
           );
         }
@@ -3476,7 +3511,7 @@ class YouTubeMusicService {
         await fetchWebRemixArtworkUrl(videoId, session: session);
     if (playerThumbUrl == null || playerThumbUrl.isEmpty) {
       final cachedStream = _streamCache.entries
-          .where((e) => e.key.startsWith('$videoId|'))
+          .where((e) => e.key.startsWith('${videoId}_'))
           .map((e) => e.value.stream)
           .firstOrNull;
       playerThumbUrl = cachedStream?.artworkUrl;

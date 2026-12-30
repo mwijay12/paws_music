@@ -226,6 +226,10 @@ class YouTubeAuthService {
 
   static final RegExp _cookieNamePattern =
       RegExp(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$");
+  static final RegExp _digitsOnlyPattern = RegExp(r'^\d+$');
+
+  static bool _hasLineBreak(String value) =>
+      value.contains('\r') || value.contains('\n');
   static final RegExp _rfcDatePattern = RegExp(
     r'^(?:[A-Za-z]{3,9},\s*)?(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{2,4})\s+(\d{2}):(\d{2}):(\d{2})\s*(?:GMT|UTC)$',
     caseSensitive: false,
@@ -797,7 +801,7 @@ class YouTubeAuthService {
     String authUser = '0',
   }) async {
     final trimmed = rawCookie.trim();
-    if (trimmed.contains('\r') || trimmed.contains('\n')) {
+    if (_hasLineBreak(trimmed)) {
       throw const FormatException('Cookie must not contain newline characters.');
     }
     if (extractSapisid(trimmed) == null) {
@@ -806,7 +810,33 @@ class YouTubeAuthService {
       );
     }
 
+    if (_hasLineBreak(visitorData)) {
+      throw const FormatException(
+        'visitorData must not contain newline characters.',
+      );
+    }
+    if (_hasLineBreak(dataSyncId)) {
+      throw const FormatException(
+        'dataSyncId must not contain newline characters.',
+      );
+    }
+    if (pageId != null && _hasLineBreak(pageId)) {
+      throw const FormatException(
+        'pageId must not contain newline characters.',
+      );
+    }
+    if (_hasLineBreak(authUser)) {
+      throw const FormatException(
+        'authUser must not contain newline characters.',
+      );
+    }
+
     final cleanAuthUser = authUser.trim();
+    if (cleanAuthUser.isNotEmpty && !_digitsOnlyPattern.hasMatch(cleanAuthUser)) {
+      throw const FormatException(
+        'authUser must contain digits only.',
+      );
+    }
     final cleanPageId = pageId?.trim();
     final session = YouTubeAccountSession(
       cookie: trimmed,

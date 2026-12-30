@@ -508,6 +508,212 @@ class SecureSessionStoreTest {
         assertTrue(prefs.containsRaw("k_api_guard"))
     }
 
+    private class FakeKeystoreBackend : KeystoreBackend {
+        private val keys = LinkedHashMap<String, SecretKey>()
+        var containsAliasFailure: Throwable? = null
+        var getKeyFailure: Throwable? = null
+        var returnNullKey: Boolean = false
+        var deleteCallCount: Int = 0
+            private set
+        var generateCallCount: Int = 0
+            private set
+
+        override fun containsAlias(alias: String): Boolean {
+            containsAliasFailure?.let { throw it }
+            return keys.containsKey(alias)
+        }
+
+        override fun getKey(alias: String): SecretKey? {
+            getKeyFailure?.let { throw it }
+            if (returnNullKey) return null
+            return keys[alias]
+        }
+
+        override fun deleteEntry(alias: String) {
+            deleteCallCount++
+            keys.remove(alias)
+        }
+
+        override fun generateKey(alias: String): SecretKey {
+            generateCallCount++
+            val created = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            keys[alias] = created
+            return created
+        }
+
+        fun currentKey(alias: String): SecretKey? = keys[alias]
+    }
+
+    private fun createBackendStore(
+        prefs: FakeSharedPreferences,
+        backend: KeystoreBackend,
+        isPermanentInvalidation: (Throwable) -> Boolean = {
+            it is SimulatedKeyPermanentlyInvalidatedException
+        }
+    ): SecureSessionStore = SecureSessionStore(
+        prefs = prefs,
+        keystoreBackend = backend,
+        base64Encode = { Base64.getEncoder().encodeToString(it) },
+        base64Decode = { Base64.getDecoder().decode(it) },
+        isKeyPermanentlyInvalidated = isPermanentInvalidation
+    )
+
+    @Test
+    fun keystoreSeamTransientGetKeyFailureDuringReadNeverDeletesAliasOrWipesSession() {
+        val prefs = FakeSharedPreferences()
+        val backend = FakeKeystoreBackend()
+        val store = createBackendStore(prefs, backend)
+
+        val expectedSession = "SAPISID=b1_regression_token; __Secure-3PAPISID=b1_stay_signed_in"
+        assertTrue(store.write("ytm_session", expectedSession))
+        assertEquals(1, backend.generateCallCount)
+        assertEquals(0, backend.deleteCallCount)
+        val originalKey = backend.currentKey(SecureSessionStore.KEY_ALIAS)!!
+        val originalCiphertext = prefs.rawString("ytm_session")!!
+
+        val transientErrors = listOf<Throwable>(
+            KeyStoreException("AndroidKeyStore daemon temporarily unavailable"),
+            UnrecoverableKeyException("Transient keystore lock during Doze"),
+            IOException("Keystore binder disconnected"),
+            SecurityException("Locked screen background wake"),
+            RuntimeException("Transient TEE timeout"),
+            InvalidKeyException("UserNotAuthenticatedException while device locked")
+        )
+
+        // Transient getKey() failures MUST NEVER delete KEY_ALIAS, regenerate key, or wipe ciphertext.
+        for (error in transientErrors) {
+            backend.getKeyFailure = error
+            assertNull(
+                "Expected null during transient getKey ${error.javaClass.simpleName}",
+                store.read("ytm_session")
+            )
+            assertEquals(0, backend.deleteCallCount)
+            assertEquals(1, backend.generateCallCount)
+            assertEquals(originalKey, backend.currentKey(SecureSessionStore.KEY_ALIAS))
+            assertTrue(prefs.containsRaw("ytm_session"))
+            assertEquals(originalCiphertext, prefs.rawString("ytm_session"))
+        }
+        backend.getKeyFailure = null
+
+        // Transient containsAlias() failure also preserves KEY_ALIAS and stored ciphertext.
+        backend.containsAliasFailure = KeyStoreException("Keystore service restarting")
+        assertNull(store.read("ytm_session"))
+        assertEquals(0, backend.deleteCallCount)
+        assertEquals(1, backend.generateCallCount)
+        assertTrue(prefs.containsRaw("ytm_session"))
+        backend.containsAliasFailure = null
+
+        // Once the transient Keystore error clears, the original session decrypts cleanly!
+        assertEquals(expectedSession, store.read("ytm_session"))
+        assertEquals(0, backend.deleteCallCount)
+        assertEquals(1, backend.generateCallCount)
+    }
+
+    @Test
+    fun keystoreSeamTransientGetKeyFailureDuringWriteNeverDeletesExistingAlias() {
+        val prefs = FakeSharedPreferences()
+        val backend = FakeKeystoreBackend()
+        val store = createBackendStore(prefs, backend)
+
+        assertTrue(store.write("ytm_session", "original-session"))
+        val originalKey = backend.currentKey(SecureSessionStore.KEY_ALIAS)!!
+        val originalCiphertext = prefs.rawString("ytm_session")!!
+
+        backend.getKeyFailure = UnrecoverableKeyException("Transient TEE busy")
+        var caughtError: Throwable? = null
+        try {
+            store.write("ytm_session", "new-session")
+        } catch (e: Exception) {
+            caughtError = e
+        }
+
+        assertTrue(caughtError is UnrecoverableKeyException)
+        assertEquals(0, backend.deleteCallCount)
+        assertEquals(1, backend.generateCallCount)
+        assertEquals(originalKey, backend.currentKey(SecureSessionStore.KEY_ALIAS))
+        assertEquals(originalCiphertext, prefs.rawString("ytm_session"))
+
+        // Recovery after transient write error leaves existing encrypted session intact.
+        backend.getKeyFailure = null
+        assertEquals("original-session", store.read("ytm_session"))
+    }
+
+    @Test
+    fun keystoreSeamReadWithMissingAliasDoesNotGenerateOrDeleteKey() {
+        val prefs = FakeSharedPreferences()
+        val backend = FakeKeystoreBackend()
+        val store = createBackendStore(prefs, backend)
+
+        // Pre-populate a syntactically valid IV:ciphertext without creating KEY_ALIAS.
+        val fakeIv = Base64.getEncoder().encodeToString(ByteArray(12) { 1 })
+        val fakeCt = Base64.getEncoder().encodeToString(ByteArray(32) { 2 })
+        prefs.putRawString("ytm_session", "$fakeIv:$fakeCt")
+
+        assertNull(store.read("ytm_session"))
+        assertEquals(0, backend.generateCallCount)
+        assertEquals(0, backend.deleteCallCount)
+        assertNull(backend.currentKey(SecureSessionStore.KEY_ALIAS))
+        assertTrue(prefs.containsRaw("ytm_session"))
+    }
+
+    @Test
+    fun keystoreSeamNullKeyForExistingAliasDoesNotDeleteAliasOnReadOrWrite() {
+        val prefs = FakeSharedPreferences()
+        val backend = FakeKeystoreBackend()
+        val store = createBackendStore(prefs, backend)
+
+        assertTrue(store.write("ytm_session", "session-before-null"))
+        val originalCiphertext = prefs.rawString("ytm_session")!!
+        backend.returnNullKey = true
+
+        assertNull(store.read("ytm_session"))
+        assertEquals(0, backend.deleteCallCount)
+        assertEquals(1, backend.generateCallCount)
+        assertEquals(originalCiphertext, prefs.rawString("ytm_session"))
+
+        var writeException: Throwable? = null
+        try {
+            store.write("ytm_session", "overwrite")
+        } catch (e: Exception) {
+            writeException = e
+        }
+        assertTrue(writeException is IllegalStateException)
+        assertEquals(0, backend.deleteCallCount)
+        assertEquals(1, backend.generateCallCount)
+
+        backend.returnNullKey = false
+        assertEquals("session-before-null", store.read("ytm_session"))
+    }
+
+    @Test
+    fun keystoreSeamPermanentKeyInvalidationPurgesOnReadAndRotatesKeyOnWrite() {
+        val prefs = FakeSharedPreferences()
+        val backend = FakeKeystoreBackend()
+        val store = createBackendStore(prefs, backend)
+
+        assertTrue(store.write("ytm_session", "before-biometric-reset"))
+        val oldKey = backend.currentKey(SecureSessionStore.KEY_ALIAS)!!
+
+        // 1. Permanent invalidation during read() purges undecryptable ciphertext
+        //    without deleting or regenerating KEY_ALIAS inside read().
+        backend.getKeyFailure = SimulatedKeyPermanentlyInvalidatedException("Biometrics changed")
+        assertNull(store.read("ytm_session"))
+        assertFalse(prefs.containsRaw("ytm_session"))
+        assertEquals(0, backend.deleteCallCount)
+        assertEquals(1, backend.generateCallCount)
+
+        // 2. Subsequent write() detects permanent invalidation, deletes invalidated alias once,
+        //    generates a fresh key, and persists the new session cleanly.
+        assertTrue(store.write("ytm_session", "after-relogin"))
+        assertEquals(1, backend.deleteCallCount)
+        assertEquals(2, backend.generateCallCount)
+        val newKey = backend.currentKey(SecureSessionStore.KEY_ALIAS)!!
+        assertNotEquals(oldKey, newKey)
+
+        backend.getKeyFailure = null
+        assertEquals("after-relogin", store.read("ytm_session"))
+    }
+
     @Test
     fun concurrentReadsAndWritesRemainConsistentUnderLock() {
         val prefs = FakeSharedPreferences()

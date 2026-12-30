@@ -23,7 +23,62 @@ class _TtlEntry<T> {
   final T value;
   final DateTime expiresAt;
 
-  bool get isValid => DateTime.now().isBefore(expiresAt);
+  bool isValidAt(DateTime now) => now.isBefore(expiresAt);
+}
+
+class _InflightStreamResolve {
+  _InflightStreamResolve({
+    required this.sharedCancelToken,
+    required this.future,
+  });
+
+  final YouTubeCancelToken sharedCancelToken;
+  final Future<ResolvedAudioStream> future;
+  int _activeWaiters = 0;
+
+  Future<ResolvedAudioStream> join(YouTubeCancelToken? callerToken) {
+    callerToken?.throwIfCancelled();
+    _activeWaiters++;
+    var settled = false;
+    final completer = Completer<ResolvedAudioStream>();
+
+    void detachOnCancel() {
+      if (settled) return;
+      settled = true;
+      _activeWaiters--;
+      if (_activeWaiters <= 0) {
+        sharedCancelToken.cancel();
+      }
+      if (!completer.isCompleted) {
+        completer.completeError(const YouTubeCancelledException());
+      }
+    }
+
+    if (callerToken != null) {
+      callerToken.addListener(detachOnCancel);
+    }
+
+    future.then(
+      (value) {
+        if (settled) return;
+        settled = true;
+        _activeWaiters--;
+        if (!completer.isCompleted) {
+          completer.complete(value);
+        }
+      },
+      onError: (Object err, StackTrace st) {
+        if (settled) return;
+        settled = true;
+        _activeWaiters--;
+        if (!completer.isCompleted) {
+          completer.completeError(err, st);
+        }
+      },
+    );
+
+    return completer.future;
+  }
 }
 
 class YtmRadioFeedPage {
@@ -148,7 +203,7 @@ class YouTubeBackend {
   Future<YouTubeAccountSession?>? _inflightSessionLoad;
   String? _sessionRegionFallbackGl;
   final Map<String, _TtlEntry<ResolvedAudioStream>> _streamCache = {};
-  final Map<String, Future<ResolvedAudioStream>> _inflightStreamResolves = {};
+  final Map<String, _InflightStreamResolve> _inflightStreamResolves = {};
   final Map<String, int> _streamResolveGen = {};
   final Map<String, _TtlEntry<List<Song>>> _songListCache = {};
   final Map<String, Future<List<Song>>> _inflightSongLists = {};
@@ -202,19 +257,20 @@ class YouTubeBackend {
   }
 
   void sweepExpiredCaches() {
-    _streamCache.removeWhere((_, e) => !e.isValid);
-    _songListCache.removeWhere((_, e) => !e.isValid);
-    _playlistsCache.removeWhere((_, e) => !e.isValid);
-    _homePageCache.removeWhere((_, e) => !e.isValid);
-    _radioPageCache.removeWhere((_, e) => !e.isValid);
-    _searchResultCache.removeWhere((_, e) => !e.isValid);
+    final now = _nowFn();
+    _streamCache.removeWhere((_, e) => !e.isValidAt(now));
+    _songListCache.removeWhere((_, e) => !e.isValidAt(now));
+    _playlistsCache.removeWhere((_, e) => !e.isValidAt(now));
+    _homePageCache.removeWhere((_, e) => !e.isValidAt(now));
+    _radioPageCache.removeWhere((_, e) => !e.isValidAt(now));
+    _searchResultCache.removeWhere((_, e) => !e.isValidAt(now));
     _musicService.sweepExpiredCaches();
   }
 
   T? _getBoundedTtl<T>(Map<String, _TtlEntry<T>> cache, String key) {
     final entry = cache[key];
     if (entry == null) return null;
-    if (!entry.isValid) {
+    if (!entry.isValidAt(_nowFn())) {
       cache.remove(key);
       return null;
     }
@@ -231,9 +287,10 @@ class YouTubeBackend {
     Duration ttl,
     int maxEntries,
   ) {
-    cache.removeWhere((_, e) => !e.isValid);
+    final now = _nowFn();
+    cache.removeWhere((_, e) => !e.isValidAt(now));
     cache.remove(key);
-    cache[key] = _TtlEntry(value, DateTime.now().add(ttl));
+    cache[key] = _TtlEntry(value, now.add(ttl));
     while (cache.length > maxEntries) {
       cache.remove(cache.keys.first);
     }
@@ -342,14 +399,24 @@ class YouTubeBackend {
     }
   }
 
+  /// Clears persisted session/cookies/saved-YTM-queue artifacts plus all user,
+  /// stream, music-service, and loopback-proxy caches without bumping
+  /// [sessionEpoch].
+  Future<void> clearSessionArtifacts() async {
+    await _authService.signOut();
+    invalidateUserCache();
+    invalidateStreamCache();
+    _musicService.clearCaches();
+    YouTubeStreamProxy.instance.clearAllStreams();
+  }
+
   Future<void> _handleAuthExpired(YouTubeInnerTubeException error) async {
     _activeSession = null;
     _sessionLoaded = true;
     _sessionRegionFallbackGl = null;
     _innerTubeService.resetRotateCookiesDebounce();
     _innerTubeService.resetSignedInFailureState();
-    await _authService.clearSession();
-    invalidateUserCache();
+    await clearSessionArtifacts();
     _bumpSessionEpoch();
     onAuthExpired?.call(error);
     if (!_authExpiredController.isClosed) {
@@ -406,6 +473,9 @@ class YouTubeBackend {
       _innerTubeService.resetRotateCookiesDebounce();
       _innerTubeService.resetSignedInFailureState();
       invalidateUserCache();
+      invalidateStreamCache();
+      _musicService.clearCaches();
+      YouTubeStreamProxy.instance.clearAllStreams();
       _bumpSessionEpoch();
     }
     return session;
@@ -431,6 +501,9 @@ class YouTubeBackend {
     _innerTubeService.resetRotateCookiesDebounce();
     _innerTubeService.resetSignedInFailureState();
     invalidateUserCache();
+    invalidateStreamCache();
+    _musicService.clearCaches();
+    YouTubeStreamProxy.instance.clearAllStreams();
     _bumpSessionEpoch();
     return session;
   }
@@ -685,6 +758,9 @@ class YouTubeBackend {
     _innerTubeService.resetSignedInFailureState();
     await _authService.saveSession(verified);
     invalidateUserCache();
+    invalidateStreamCache();
+    _musicService.clearCaches();
+    YouTubeStreamProxy.instance.clearAllStreams();
     _bumpSessionEpoch();
     if (!_sessionUpdatedController.isClosed) {
       _sessionUpdatedController.add(verified);
@@ -705,7 +781,10 @@ class YouTubeBackend {
   }) async {
     cancelToken?.throwIfCancelled();
     final activeSession = await _resolveActiveSession(session);
-    final authScope = activeSession != null ? 'auth' : 'anon';
+    cancelToken?.throwIfCancelled();
+    final authScope = activeSession != null
+        ? 'auth_${activeSession.authUser}_${activeSession.pageId ?? ''}'
+        : 'anon';
     final locale = YouTubeMusicService.resolveLocale(
       hlOverride: hl,
       glOverride: gl,
@@ -717,17 +796,16 @@ class YouTubeBackend {
     } else {
       final cached = _getBoundedTtl(_streamCache, key);
       if (cached != null) return cached;
-      if (cancelToken == null) {
-        final inflight = _inflightStreamResolves[key];
-        if (inflight != null) {
-          return inflight;
-        }
+      final inflight = _inflightStreamResolves[key];
+      if (inflight != null && !inflight.sharedCancelToken.isCancelled) {
+        return inflight.join(cancelToken);
       }
     }
 
     final gen = (_streamResolveGen[key] ?? 0) + 1;
     _streamResolveGen[key] = gen;
 
+    final sharedToken = YouTubeCancelToken();
     final future = _fetchAndCacheStream(
       key,
       videoId,
@@ -737,16 +815,29 @@ class YouTubeBackend {
       session: activeSession,
       hl: locale.hl,
       gl: locale.gl,
-      cancelToken: cancelToken,
+      cancelToken: sharedToken,
     );
-    _inflightStreamResolves[key] = future;
-    try {
-      return await future;
-    } finally {
-      if (identical(_inflightStreamResolves[key], future)) {
+    final entry = _InflightStreamResolve(
+      sharedCancelToken: sharedToken,
+      future: future,
+    );
+    sharedToken.addListener(() {
+      if (identical(_inflightStreamResolves[key], entry)) {
         _inflightStreamResolves.remove(key);
       }
-    }
+    });
+    _inflightStreamResolves[key] = entry;
+    unawaited(
+      future.then<void>(
+        (_) {},
+        onError: (_) {},
+      ).whenComplete(() {
+        if (identical(_inflightStreamResolves[key], entry)) {
+          _inflightStreamResolves.remove(key);
+        }
+      }),
+    );
+    return entry.join(cancelToken);
   }
 
   Future<ResolvedAudioStream> _fetchAndCacheStream(
@@ -795,7 +886,7 @@ class YouTubeBackend {
           );
 
     if (_streamResolveGen[cacheKey] == resolveGen) {
-      final now = DateTime.now();
+      final now = _nowFn();
       final effectiveExpiry = resolved.expiresAt ??
           YouTubeMusicService.computeEffectiveStreamExpiry(
             resolved.url,
@@ -843,8 +934,13 @@ class YouTubeBackend {
   void invalidateStreamCache([String? videoId]) {
     if (videoId == null) {
       _streamCache.clear();
+      _streamResolveGen.clear();
+      _inflightStreamResolves.clear();
     } else {
       _streamCache.removeWhere((key, _) => key.startsWith('${videoId}_'));
+      _streamResolveGen.removeWhere((key, _) => key.startsWith('${videoId}_'));
+      _inflightStreamResolves
+          .removeWhere((key, _) => key.startsWith('${videoId}_'));
     }
     _musicService.invalidateStreamCache(videoId);
   }
