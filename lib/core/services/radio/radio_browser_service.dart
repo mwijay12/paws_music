@@ -351,7 +351,7 @@ class RadioBrowserService {
 
     final known = _knownHosts ??= await _discoverHosts();
     final candidates = <String>[
-      if (_activeHost != null) _activeHost!,
+      ?_activeHost,
       ...known,
       ...fallbackHosts,
     ];
