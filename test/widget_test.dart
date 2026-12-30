@@ -42,13 +42,13 @@ void main() {
         .map((t) => '"${t.data ?? '<span>'}"')
         .join(' | ');
     // Predicate mirrors the diagnostic scan above exactly (same
-    // byType(Text) + data check that provably finds the wordmark);
-    // find.textContaining returned 0 for this header Text in CI
-    // despite the data being present, so the predicate is the
-    // reliable assertion here.
+    // byType(Text) + data check that provably finds the wordmark).
+    // NOTE: substring is 'UDENIC' (no T) — the Audenic Music brand
+    // dropped the T from the old 'AUDENTIC' spelling, which is why
+    // 'UDENTIC' silently stopped matching after the rename.
     expect(
       find.byWidgetPredicate(
-        (w) => w is Text && (w.data?.contains('UDENTIC') ?? false),
+        (w) => w is Text && (w.data?.contains('UDENIC') ?? false),
         skipOffstage: false,
       ),
       findsWidgets,
