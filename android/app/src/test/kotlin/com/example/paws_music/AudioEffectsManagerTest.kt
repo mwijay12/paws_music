@@ -549,10 +549,85 @@ class AudioEffectsManagerTest {
 
         val capsAfterRelease = manager.buildCapabilitiesMap()
         assertFalse(capsAfterRelease["isHardwareSupported"] as Boolean)
+        assertFalse(capsAfterRelease["hasProbedHardware"] as Boolean)
 
         // Re-attaching the exact same sessionId after release() creates fresh handles.
         val reattachedCaps = manager.attachSession(88)
         assertTrue(reattachedCaps["isHardwareSupported"] as Boolean)
+        assertTrue(reattachedCaps["hasProbedHardware"] as Boolean)
         assertEquals(2, createdEqs.size)
+    }
+
+    @Test
+    fun hasProbedHardwareIsFalseBeforeSessionTrueAfterAttachAndFalseAfterRelease() {
+        val manager = AudioEffectsManager(FakeAudioEffectsFactory())
+
+        // Cold start before any audio session attaches.
+        val initialCaps = manager.buildCapabilitiesMap()
+        assertFalse(initialCaps["hasProbedHardware"] as Boolean)
+        assertFalse(initialCaps["isHardwareSupported"] as Boolean)
+        assertEquals(-1, manager.activeSessionId)
+
+        // Pre-session parameter mutations must still report hasProbedHardware = false
+        // so Dart does not display a false "Hardware DSP Not Supported" banner.
+        val preEqCaps = manager.setEqualizer(enabled = true, bands = listOf(1.0, 2.0, 0.0, -1.0, 1.5))
+        assertFalse(preEqCaps["hasProbedHardware"] as Boolean)
+        assertFalse(preEqCaps["isHardwareSupported"] as Boolean)
+
+        val preEffectsCaps = manager.setEffects(
+            enabled = true,
+            bassBoostLevel = 0.5,
+            virtualizerLevel = 0.3,
+            reverbPreset = 2
+        )
+        assertFalse(preEffectsCaps["hasProbedHardware"] as Boolean)
+
+        val preLoudnessCaps = manager.setLoudnessGain(enabled = true, targetGainDb = 4.0)
+        assertFalse(preLoudnessCaps["hasProbedHardware"] as Boolean)
+
+        // Non-positive session IDs do not count as probed.
+        assertFalse(manager.attachSession(0)["hasProbedHardware"] as Boolean)
+        assertFalse(manager.attachSession(-5)["hasProbedHardware"] as Boolean)
+        assertEquals(-1, manager.activeSessionId)
+
+        // Positive session ID probes hardware and flips hasProbedHardware to true.
+        val attachedCaps = manager.attachSession(473)
+        assertTrue(attachedCaps["hasProbedHardware"] as Boolean)
+        assertTrue(attachedCaps["isHardwareSupported"] as Boolean)
+        assertEquals(473, manager.activeSessionId)
+
+        // Post-attach mutations keep hasProbedHardware = true.
+        val postEqCaps = manager.setEqualizer(enabled = true, bands = listOf(0.0, 1.0, 2.0, 1.0, 0.0))
+        assertTrue(postEqCaps["hasProbedHardware"] as Boolean)
+
+        // Releasing clears currentSessionId and resets hasProbedHardware to false.
+        manager.release()
+        assertEquals(-1, manager.activeSessionId)
+        assertFalse(manager.buildCapabilitiesMap()["hasProbedHardware"] as Boolean)
+    }
+
+    @Test
+    fun hasProbedHardwareIsTrueWhenPositiveSessionProbesUnsupportedHardware() {
+        val failingFactory = FakeAudioEffectsFactory(
+            equalizerFactory = { throw UnsupportedOperationException("No EQ") },
+            loudnessFactory = { throw UnsupportedOperationException("No Loudness") },
+            bassBoostFactory = { throw UnsupportedOperationException("No BassBoost") },
+            virtualizerFactory = { throw UnsupportedOperationException("No Virtualizer") },
+            reverbFactory = { throw UnsupportedOperationException("No Reverb") }
+        )
+        val manager = AudioEffectsManager(failingFactory)
+
+        // Before session -> not probed yet.
+        assertFalse(manager.buildCapabilitiesMap()["hasProbedHardware"] as Boolean)
+
+        // After positive session attaches and all constructors fail -> probed = true, supported = false.
+        val caps = manager.attachSession(909)
+        assertTrue(caps["hasProbedHardware"] as Boolean)
+        assertFalse(caps["isHardwareSupported"] as Boolean)
+        assertEquals(909, manager.activeSessionId)
+
+        // After release -> probed resets back to false.
+        manager.release()
+        assertFalse(manager.buildCapabilitiesMap()["hasProbedHardware"] as Boolean)
     }
 }

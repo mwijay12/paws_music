@@ -5,6 +5,7 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.PresetReverb
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import kotlin.math.roundToInt
 
@@ -190,6 +191,10 @@ class AudioEffectsManager internal constructor(
     private var virtualizerSupported = false
     private var reverbSupported = false
     private var currentSessionId = -1
+    private var channel: MethodChannel? = null
+
+    internal val activeSessionId: Int
+        get() = currentSessionId
 
     private var lastEnabled = true
     private var lastBassBoost = 0.0
@@ -202,8 +207,13 @@ class AudioEffectsManager internal constructor(
     private var lastLoudnessGainDb = 0.0
 
     fun register(flutterEngine: FlutterEngine) {
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
-            .setMethodCallHandler { call, result ->
+        register(flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    fun register(binaryMessenger: BinaryMessenger) {
+        channel?.setMethodCallHandler(null)
+        channel = MethodChannel(binaryMessenger, CHANNEL_NAME).also { ch ->
+            ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "attachSession" -> {
                         val sessionId = call.argument<Number>("audioSessionId")?.toInt() ?: 0
@@ -239,6 +249,12 @@ class AudioEffectsManager internal constructor(
                     else -> result.notImplemented()
                 }
             }
+        }
+    }
+
+    fun unregister() {
+        channel?.setMethodCallHandler(null)
+        channel = null
     }
 
     internal fun attachSession(audioSessionId: Int): Map<String, Any> {
@@ -495,7 +511,8 @@ class AudioEffectsManager internal constructor(
                     bassBoostSupported ||
                     virtualizerSupported ||
                     reverbSupported
-                )
+                ),
+            "hasProbedHardware" to (currentSessionId > 0)
         )
         val eq = equalizer
         if (eq != null && equalizerSupported) {

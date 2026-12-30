@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -15,6 +16,7 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -143,7 +145,12 @@ class MediaArtworkHelper(
     private val artworkCacheLock = Any()
 
     fun register(flutterEngine: FlutterEngine) {
-        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME).also { ch ->
+        register(flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    fun register(binaryMessenger: BinaryMessenger) {
+        channel?.setMethodCallHandler(null)
+        channel = MethodChannel(binaryMessenger, CHANNEL_NAME).also { ch ->
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "canOpenContentUri" -> {
@@ -152,7 +159,7 @@ class MediaArtworkHelper(
                             result.success(false)
                             return@setMethodCallHandler
                         }
-                        executor.execute {
+                        submitOrFallback(fallback = { result.success(false) }) {
                             val readable = canOpenContentUri(rawUri) { uriString ->
                                 val parsed = Uri.parse(uriString)
                                 context.contentResolver
@@ -172,7 +179,7 @@ class MediaArtworkHelper(
                             return@setMethodCallHandler
                         }
                         val normalized = rawUri!!.trim()
-                        executor.execute {
+                        submitOrFallback(fallback = { result.success(null) }) {
                             val bytes = readContentArtworkBytes(normalized)
                             mainHandler.post {
                                 result.success(bytes)
@@ -189,7 +196,7 @@ class MediaArtworkHelper(
                         val requestedMax = call.argument<Int>("maxSizePx") ?: DEFAULT_MAX_NOTIFICATION_ART_PX
                         val clampedMax = requestedMax.coerceIn(64, 1024)
                         val normalized = rawUri!!.trim()
-                        executor.execute {
+                        submitOrFallback(fallback = { result.success(null) }) {
                             val path = extractAndCacheNotificationArtworkFile(normalized, clampedMax)
                             mainHandler.post {
                                 result.success(path)
@@ -200,6 +207,21 @@ class MediaArtworkHelper(
                     else -> result.notImplemented()
                 }
             }
+        }
+    }
+
+    private inline fun submitOrFallback(
+        crossinline fallback: () -> Unit,
+        crossinline task: () -> Unit
+    ) {
+        if (executor.isShutdown) {
+            fallback()
+            return
+        }
+        try {
+            executor.execute { task() }
+        } catch (_: RejectedExecutionException) {
+            fallback()
         }
     }
 
