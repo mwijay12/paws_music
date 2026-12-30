@@ -1876,7 +1876,7 @@ class _OnlineStationTile extends StatelessWidget {
         final delayFraction = (entranceIndex.clamp(0, 8) * 0.09).toDouble();
         final local = delayFraction == 0
             ? value
-            : ((value - delayFraction) / (1 - delayFraction)).clamp(0.0, 1.0);
+            : ((value - delayFraction) / (1 - delayFraction)).clamp(0.0, 1.0).toDouble();
         return Opacity(
           opacity: local,
           child: Transform.translate(

@@ -327,7 +327,7 @@ class _SplashScreenState extends State<SplashScreen>
         final delayFraction = _premiumMotion ? 0.35 : 0.0;
         final local = delayFraction == 0
             ? t
-            : ((t - delayFraction) / (1 - delayFraction)).clamp(0.0, 1.0);
+            : ((t - delayFraction) / (1 - delayFraction)).clamp(0.0, 1.0).toDouble();
         return Opacity(
           opacity: local,
           child: Transform.translate(
@@ -361,7 +361,7 @@ class _SplashScreenState extends State<SplashScreen>
           child: Align(
             alignment: Alignment.centerLeft,
             child: FractionallySizedBox(
-              widthFactor: t.clamp(0.0, 1.0),
+              widthFactor: t.clamp(0.0, 1.0).toDouble(),
               child: Container(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(999),

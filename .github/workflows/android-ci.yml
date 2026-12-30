@@ -57,7 +57,23 @@ jobs:
         run: flutter pub get
 
       - name: Run Flutter static analysis
-        run: flutter analyze --no-pub
+        run: |
+          set +e
+          flutter analyze --no-pub 2>&1 | tee /tmp/flutter-analyze.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            # Surface analyzer findings as GitHub annotations so they are
+            # visible in the PR/run UI without opening raw logs.
+            grep -E "^[[:space:]]*(error|warning) •" /tmp/flutter-analyze.log \
+              | while IFS= read -r line; do echo "::error::$line"; done
+            {
+              echo "## Flutter analyze failed (exit $rc)"
+              echo '```'
+              tail -60 /tmp/flutter-analyze.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       - name: Run CI coverage script unit tests
         run: python3 -m unittest discover -s scripts/ci -p "test_*.py" -v
