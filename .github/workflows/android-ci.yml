@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+      # Arena agent branches: run the full analyze/test/debug-build
+      # pipeline (incl. the audentic-debug-apk artifact) before merge,
+      # so in-progress work is verifiable without opening a PR first.
+      - 'arena/**'
   pull_request:
     branches:
       - main
