@@ -35,10 +35,16 @@ void main() {
     // Brand wordmark in the pinned home header (uppercaseTitle). Allow
     // the splash wordmark remnant during transition via findsWidgets +
     // skipOffstage:false — the nav/profile keys above already prove the
-    // home shell is onstage.
+    // home shell is onstage. Reason dumps every Text in the tree so a
+    // mismatch is diagnosable from CI annotations alone.
+    final allTexts = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data ?? '<span>')
+        .join(' | ');
     expect(
       find.text('AUDENIC', skipOffstage: false),
       findsWidgets,
+      reason: 'ALLTEXTS: $allTexts',
     );
   });
 }

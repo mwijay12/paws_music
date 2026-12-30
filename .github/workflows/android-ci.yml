@@ -97,17 +97,19 @@ jobs:
                   continue
               name = ln.split(': ', 1)[-1].replace(' [E]', '').strip()
               parts = []
-              for j in range(i, max(-1, i - 40), -1):
-                  s = lines[j].strip()
-                  if 'Actual:' in s and not any(p.startswith('Actual') for p in parts):
-                      parts.append(s)
-                  elif 'Expected:' in s and not any(p.startswith('Expected') for p in parts):
-                      parts.append(s)
-                  elif ('overflowed' in s or 'timed out' in s) and \
-                          not any('overflowed' in p or 'timed out' in p for p in parts):
-                      parts.append(s)
-                  if len(parts) >= 2:
-                      break
+                for j in range(i, max(-1, i - 40), -1):
+                    s = lines[j].strip()
+                    if 'ALLTEXTS:' in s:
+                        parts.insert(0, s)
+                    elif 'Actual:' in s and not any(p.startswith('Actual') for p in parts):
+                        parts.append(s)
+                    elif 'Expected:' in s and not any(p.startswith('Expected') for p in parts):
+                        parts.append(s)
+                    elif ('overflowed' in s or 'timed out' in s) and \
+                            not any('overflowed' in p or 'timed out' in p for p in parts):
+                        parts.append(s)
+                    if len(parts) >= 3:
+                        break
               msg = 'FAILTEST ' + name + ' :: ' + ' | '.join(reversed(parts))
               print('::error::' + msg[:900])
           PYEOF
