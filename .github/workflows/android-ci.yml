@@ -145,7 +145,21 @@ jobs:
           retention-days: 14
 
       - name: Build Debug APK without release credentials
-        run: flutter build apk --debug --no-pub
+        run: |
+          set +e
+          flutter build apk --debug --no-pub 2>&1 | tee /tmp/flutter-build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            grep -E "FAILURE:|What went wrong:|FAILED|error:|Exception|Could not (resolve|determine|find|get)|No such file|not found|Failed to" /tmp/flutter-build.log \
+              | head -8 | while IFS= read -r line; do echo "::error::BUILDErr $line"; done
+            {
+              echo "## Debug APK build failed (exit $rc)"
+              echo '```'
+              tail -80 /tmp/flutter-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       - name: Upload Audentic Debug APK artifact
         if: always()
