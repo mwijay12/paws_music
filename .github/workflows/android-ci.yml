@@ -260,7 +260,14 @@ jobs:
           PAWS_KEY_PASSWORD: ${{ secrets.PAWS_KEY_PASSWORD }}
         run: |
           set +e
-          flutter build apk --release --no-pub 2>&1 | tee /tmp/flutter-release.log
+          # NOTE: no --no-pub here. With --no-pub the Gradle plugin
+          # generates GeneratedPluginRegistrant.java from the
+          # pub-get plugin list, which includes dev-dependency
+          # plugins (integration_test) that are absent from the
+          # release classpath ("package ... does not exist").
+          # Letting the tool run pub get regenerates the registrant
+          # for release mode (same as android-release.yml).
+          flutter build apk --release 2>&1 | tee /tmp/flutter-release.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
             grep -E "FAILURE:|What went wrong:|FAILED|error:|Exception|Could not (resolve|determine|find|get)|No such file|not found|Failed to|Keystore|password|alias" /tmp/flutter-release.log \
