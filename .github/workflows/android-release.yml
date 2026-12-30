@@ -104,6 +104,9 @@ jobs:
       - name: Enforce Flutter coverage threshold
         run: python3 scripts/ci/check_coverage.py --lcov coverage/lcov.info --threshold 60 --json-out coverage/coverage-summary.json
 
+      - name: Bootstrap Gradle wrapper and Android build config
+        run: flutter build apk --debug --config-only --no-pub
+
       - name: Run Android :app debug unit tests
         working-directory: android
         run: |
