@@ -19,6 +19,7 @@ import '../../providers/online_music_provider.dart';
 import '../../providers/radio_browser_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../widgets/artwork_image.dart';
 import '../../widgets/audio_visualizer_bars.dart';
 import '../../widgets/error_state_view.dart';
 import '../../widgets/loading_skeletons.dart';
@@ -157,6 +158,66 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
   List<RadioStation> _customStations = const [];
   String? _selectedMixId;
   String? _loadingMixId;
+
+  // Audentic Explore Online (Radio Browser API) state.
+  final TextEditingController _radioSearchCtrl = TextEditingController();
+  Timer? _radioSearchDebounce;
+  String _radioQuery = '';
+  RadioBrowserSort _radioSort = RadioBrowserSort.topVoted;
+  String? _radioTag;
+  String? _radioCountry;
+  String? _radioLanguage;
+
+  RadioBrowserQuery get _onlineQuery => RadioBrowserQuery(
+        searchText: _radioQuery.isEmpty ? null : _radioQuery,
+        tag: _radioTag,
+        country: _radioCountry,
+        language: _radioLanguage,
+        sort: _radioSort,
+      );
+
+  bool get _hasRadioFilters =>
+      _radioQuery.isNotEmpty ||
+      _radioTag != null ||
+      _radioCountry != null ||
+      _radioLanguage != null;
+
+  static const List<String> _fallbackTags = [
+    'pop',
+    'rock',
+    'jazz',
+    'electronic',
+    'dance',
+    'chillout',
+    'hits',
+    'classical',
+    'news',
+    'talk',
+  ];
+
+  static const List<String> _fallbackCountries = [
+    'Tanzania',
+    'Kenya',
+    'Uganda',
+    'Nigeria',
+    'South Africa',
+    'United States',
+    'United Kingdom',
+    'Germany',
+    'France',
+    'Brazil',
+  ];
+
+  static const List<String> _fallbackLanguages = [
+    'english',
+    'swahili',
+    'spanish',
+    'french',
+    'german',
+    'portuguese',
+    'arabic',
+    'hindi',
+  ];
 
   static const List<_RadioMixPreset> _mixPresets = [
     _RadioMixPreset(
@@ -324,6 +385,163 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
     }
 
     await playerSvc.playQueue([station.toSong()], startIndex: 0);
+  }
+
+  /// Plays a Radio Browser station through the same queue/player the
+  /// built-in stations use. Click registration runs in the background
+  /// (API etiquette) so playback never waits on the network.
+  Future<void> _playOnlineStation(OnlineRadioStation station) async {
+    HapticFeedback.lightImpact();
+    final playerSvc = ref.read(audioPlayerServiceProvider);
+    final currentSong = ref.read(currentSongProvider).asData?.value;
+    final isPlaying = ref.read(isPlayingProvider).asData?.value ?? false;
+
+    if (currentSong?.id == 'radio_${station.uuid}') {
+      if (isPlaying) {
+        await playerSvc.pause();
+      } else {
+        await playerSvc.play();
+      }
+      return;
+    }
+
+    await playerSvc.playQueue([station.toSong()], startIndex: 0);
+    unawaited(
+      ref.read(radioBrowserServiceProvider).resolveStreamUrl(station.uuid),
+    );
+  }
+
+  Future<void> _voteForStation(OnlineRadioStation station) async {
+    HapticFeedback.selectionClick();
+    final isVi = ref.read(appStringsProvider).language == AppLanguage.vi;
+    final ok =
+        await ref.read(radioBrowserServiceProvider).vote(station.uuid);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? (isVi
+                  ? 'Đã bình chọn cho ${station.name}'
+                  : 'Thanks! Voted for ${station.name}')
+              : (isVi
+                  ? 'Không thể bình chọn lúc này'
+                  : 'Could not vote right now'),
+        ),
+      ),
+    );
+  }
+
+  void _clearRadioFilters() {
+    HapticFeedback.selectionClick();
+    _radioSearchDebounce?.cancel();
+    _radioSearchCtrl.clear();
+    setState(() {
+      _radioQuery = '';
+      _radioTag = null;
+      _radioCountry = null;
+      _radioLanguage = null;
+    });
+  }
+
+  void _onRadioSearchChanged(String value) {
+    _radioSearchDebounce?.cancel();
+    _radioSearchDebounce = Timer(const Duration(milliseconds: 450), () {
+      if (!mounted) return;
+      final trimmed = value.trim();
+      if (trimmed != _radioQuery) {
+        setState(() => _radioQuery = trimmed);
+      }
+    });
+  }
+
+  Future<void> _showRadioFacetSheet({
+    required String title,
+    required String allLabel,
+    required List<RadioBrowserFacet> facets,
+    required List<String> fallbackNames,
+    required String? selected,
+    required ValueChanged<String?> onSelected,
+  }) async {
+    HapticFeedback.lightImpact();
+    final names = facets.isNotEmpty
+        ? facets.map((f) => f.name).toList(growable: false)
+        : fallbackNames;
+    final counts = <String, int>{
+      for (final facet in facets) facet.name: facet.stationCount,
+    };
+    final picked = await showModalBottomSheet<String?>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    tooltip: 'Close',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  ListTile(
+                    minTileHeight: 52,
+                    leading: const Icon(Icons.all_inclusive_rounded),
+                    title: Text(allLabel),
+                    trailing: selected == null
+                        ? const Icon(Icons.check_rounded)
+                        : null,
+                    onTap: () => Navigator.pop(ctx, ''),
+                  ),
+                  for (final name in names)
+                    ListTile(
+                      minTileHeight: 52,
+                      title: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: counts[name] != null
+                          ? Text(
+                              '${formatCompactCount(counts[name]!)} stations',
+                            )
+                          : null,
+                      trailing: selected == name
+                          ? const Icon(Icons.check_rounded)
+                          : null,
+                      onTap: () => Navigator.pop(ctx, name),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null) return;
+    onSelected(picked.isEmpty ? null : picked);
   }
 
   void _playSongAndOpenPlayer(Song song, List<Song> queue) {
@@ -548,6 +766,17 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
     final currentSong = ref.watch(currentSongProvider).asData?.value;
     final isPlaying = ref.watch(isPlayingProvider).asData?.value ?? false;
 
+    final favoriteStations = ref.watch(radioFavoritesProvider);
+    final onlineAsync = ref.watch(onlineStationsProvider(_onlineQuery));
+    final onlineStations =
+        onlineAsync.asData?.value ?? const <OnlineRadioStation>[];
+    final tagFacets = ref.watch(radioTagsProvider).asData?.value ??
+        const <RadioBrowserFacet>[];
+    final countryFacets = ref.watch(radioCountriesProvider).asData?.value ??
+        const <RadioBrowserFacet>[];
+    final languageFacets =
+        ref.watch(radioLanguagesProvider).asData?.value ??
+            const <RadioBrowserFacet>[];
     final radioFeed = radioFeedAsync.asData?.value;
     final categories = radioFeed?.categories ?? const <YtmMoodCategory>[];
     final shelves = radioFeed?.shelves ?? const <YtmHomeShelf>[];
