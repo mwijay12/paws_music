@@ -985,10 +985,17 @@ class _FloatingNavItem extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    selected ? selectedIcon : icon,
-                    size: 21,
-                    color: selected ? activeColor : inactiveColor,
+                  AnimatedScale(
+                    scale: selected ? 1.18 : 1.0,
+                    duration: disableAnimations
+                        ? Duration.zero
+                        : const Duration(milliseconds: 260),
+                    curve: Curves.easeOutBack,
+                    child: Icon(
+                      selected ? selectedIcon : icon,
+                      size: 21,
+                      color: selected ? activeColor : inactiveColor,
+                    ),
                   ),
                   const SizedBox(height: 2),
                   FittedBox(

@@ -412,6 +412,119 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                 },
               ),
             ),
+            // Audentic Explore Online — free live radio (Radio Browser API)
+            SliverToBoxAdapter(
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 520),
+                curve: Curves.easeOutCubic,
+                builder: (context, value, child) => Opacity(
+                  opacity: value,
+                  child: Transform.translate(
+                    offset: Offset(0, (1 - value) * 14),
+                    child: child,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                  child: Semantics(
+                    label: isVi
+                        ? 'Radio trực tuyến miễn phí, mở đài trực tiếp'
+                        : 'Free online radio, open live radio',
+                    button: true,
+                    child: Material(
+                      borderRadius: BorderRadius.circular(22),
+                      child: InkWell(
+                        key: const Key('explore_online_radio_card'),
+                        borderRadius: BorderRadius.circular(22),
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          context.go(AppRoutes.radio);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(22),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                theme.colorScheme.primary,
+                                theme.colorScheme.secondary,
+                              ],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: theme.colorScheme.primary
+                                    .withValues(alpha: 0.32),
+                                blurRadius: 20,
+                                offset: const Offset(0, 8),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 48,
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  color:
+                                      Colors.white.withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: const Icon(
+                                  Icons.radio_rounded,
+                                  color: Colors.white,
+                                  size: 24,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      isVi
+                                          ? 'Radio trực tuyến miễn phí'
+                                          : 'Free Online Radio',
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      isVi
+                                          ? 'Hơn 30.000 đài trực tiếp trên thế giới • Radio Browser API'
+                                          : '30,000+ live stations worldwide • Radio Browser API',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.92),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const Icon(
+                                Icons.arrow_forward_ios_rounded,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
             if (isInitialLoading || chips.isNotEmpty)
               SliverToBoxAdapter(
                 child: HomeMoodChipsBar(

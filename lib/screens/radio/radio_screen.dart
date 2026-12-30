@@ -636,7 +636,19 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
 
             // ── Audentic Explore Online · Radio Browser API ───────────
             SliverToBoxAdapter(
-              child: _buildAudenticRadioHero(theme, isVi),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 550),
+                curve: Curves.easeOutCubic,
+                builder: (context, value, child) => Opacity(
+                  opacity: value,
+                  child: Transform.translate(
+                    offset: Offset(0, (1 - value) * 16),
+                    child: child,
+                  ),
+                ),
+                child: _buildAudenticRadioHero(theme, isVi),
+              ),
             ),
             SliverToBoxAdapter(
               child: Padding(
@@ -839,6 +851,7 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
                     final isCurrent = currentSong?.id == 'radio_${station.uuid}';
                     return _OnlineStationTile(
                       station: station,
+                      entranceIndex: index,
                       isCurrent: isCurrent,
                       isStreaming: isCurrent && isPlaying,
                       isFavorite: true,
@@ -953,6 +966,7 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
                           favoriteStations.any((s) => s.uuid == station.uuid);
                       return _OnlineStationTile(
                         station: station,
+                        entranceIndex: index,
                         isCurrent: isCurrent,
                         isStreaming: isCurrent && isPlaying,
                         isFavorite: isFav,
@@ -1634,6 +1648,7 @@ class _OnlineStationTile extends StatelessWidget {
     required this.onTap,
     required this.onFavorite,
     required this.onVote,
+    this.entranceIndex = 0,
   });
 
   final OnlineRadioStation station;
@@ -1645,6 +1660,10 @@ class _OnlineStationTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onFavorite;
   final VoidCallback onVote;
+
+  /// Position in the list, used only to stagger the entrance fade
+  /// (capped in the builder so deep lists never lag).
+  final int entranceIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -1658,10 +1677,10 @@ class _OnlineStationTile extends StatelessWidget {
         ? station.genreLabel
         : '${station.locationLabel} • ${station.genreLabel}';
     final meta = isVi
-        ? '${formatCompactCount(station.votes)} bình chọn • ${formatCompactCount(station.clickCount)} lượt nghe • ${station.qualityLabel}'
-        : '${formatCompactCount(station.votes)} votes • ${formatCompactCount(station.clickCount)} plays • ${station.qualityLabel}';
+        ? '${formatCompactCount(station.clickCount)} lượt nghe • ${station.qualityLabel}'
+        : '${formatCompactCount(station.clickCount)} plays • ${station.qualityLabel}';
 
-    return Semantics(
+    final tile = Semantics(
       label: '${station.name}, $subtitle',
       hint: isVi ? 'Nhấn giữ để bình chọn' : 'Long press to vote',
       button: true,
@@ -1766,13 +1785,43 @@ class _OnlineStationTile extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        meta,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: semantic.textMuted,
-                        ),
+                      Row(
+                        children: [
+                          IconButton(
+                            key: ValueKey('radio_vote_${station.uuid}'),
+                            icon: const Icon(
+                              Icons.thumb_up_outlined,
+                              size: 15,
+                            ),
+                            tooltip: isVi
+                                ? 'Bình chọn cho đài này'
+                                : 'Vote for this station',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 40,
+                              minHeight: 40,
+                            ),
+                            color: semantic.textMuted,
+                            onPressed: onVote,
+                          ),
+                          Text(
+                            '${formatCompactCount(station.votes)} ${isVi ? 'bình chọn' : 'votes'}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: semantic.textMuted,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              meta,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: semantic.textMuted,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1815,6 +1864,28 @@ class _OnlineStationTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    // Premium entrance: tiles rise + fade in with a short stagger by
+    // list position (capped, finite — scrolling stays settle-friendly).
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 380),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) {
+        final delayFraction = (entranceIndex.clamp(0, 8) * 0.09).toDouble();
+        final local = delayFraction == 0
+            ? value
+            : ((value - delayFraction) / (1 - delayFraction)).clamp(0.0, 1.0);
+        return Opacity(
+          opacity: local,
+          child: Transform.translate(
+            offset: Offset(0, (1 - local) * 14),
+            child: child,
+          ),
+        );
+      },
+      child: tile,
     );
   }
 }

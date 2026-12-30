@@ -76,6 +76,15 @@ jobs:
       - name: Build Debug APK without release credentials
         run: flutter build apk --debug --no-pub
 
+      - name: Upload Audentic Debug APK artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: audentic-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Run Android :app debug unit tests
         working-directory: android
         run: |

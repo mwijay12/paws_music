@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ SplashScreen API: show the Audentic mark on the same
+         OLED-dark background the Flutter splash uses, so the system
+         splash hands over seamlessly with no flash or jump. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.SplashScreen">
+        <item name="android:windowSplashScreenBackground">#0A0A0D</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#0A0A0D</item>
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+</resources>
