@@ -89,28 +89,28 @@ jobs:
             # Annotations are capped per step (~10), so emit exactly one
             # annotation per failing test: name + first Expected/Actual/
             # overflow/timeout reason found above its [E] line.
-            python3 - <<'PYEOF'
-            lines = open('/tmp/flutter-test.log', encoding='utf-8',
-                         errors='replace').read().splitlines()
-            for i, ln in enumerate(lines):
-                if '[E]' not in ln:
-                    continue
-                name = ln.split(': ', 1)[-1].replace(' [E]', '').strip()
-                parts = []
-                for j in range(i, max(-1, i - 40), -1):
-                    s = lines[j].strip()
-                    if 'Actual:' in s and not any(p.startswith('Actual') for p in parts):
-                        parts.append(s)
-                    elif 'Expected:' in s and not any(p.startswith('Expected') for p in parts):
-                        parts.append(s)
-                    elif ('overflowed' in s or 'timed out' in s) and \
-                            not any('overflowed' in p or 'timed out' in p for p in parts):
-                        parts.append(s)
-                    if len(parts) >= 2:
-                        break
-                msg = 'FAILTEST ' + name + ' :: ' + ' | '.join(reversed(parts))
-                print('::error::' + msg[:900])
-            PYEOF
+          python3 - <<'PYEOF'
+          lines = open('/tmp/flutter-test.log', encoding='utf-8',
+                       errors='replace').read().splitlines()
+          for i, ln in enumerate(lines):
+              if '[E]' not in ln:
+                  continue
+              name = ln.split(': ', 1)[-1].replace(' [E]', '').strip()
+              parts = []
+              for j in range(i, max(-1, i - 40), -1):
+                  s = lines[j].strip()
+                  if 'Actual:' in s and not any(p.startswith('Actual') for p in parts):
+                      parts.append(s)
+                  elif 'Expected:' in s and not any(p.startswith('Expected') for p in parts):
+                      parts.append(s)
+                  elif ('overflowed' in s or 'timed out' in s) and \
+                          not any('overflowed' in p or 'timed out' in p for p in parts):
+                      parts.append(s)
+                  if len(parts) >= 2:
+                      break
+              msg = 'FAILTEST ' + name + ' :: ' + ' | '.join(reversed(parts))
+              print('::error::' + msg[:900])
+          PYEOF
             {
               echo "## Flutter tests failed (exit $rc)"
               echo '```'
