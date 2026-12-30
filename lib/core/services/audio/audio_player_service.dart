@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../models/song.dart';
 import '../diagnostics/app_logger.dart';
+import '../diagnostics/crash_reporter.dart';
 import '../youtube/sponsorblock_service.dart';
 import '../youtube/youtube_backend.dart';
 import '../youtube/youtube_music_service.dart';
@@ -346,6 +347,7 @@ class AudioPlayerService {
   int _loadGeneration = 0;
   int _queueCallSeq = 0;
   YouTubeCancelToken? _activeYtmResolveToken;
+  String? _activeProxyStreamKey;
 
   // Startup race protection
   final Completer<void> _initCompleter = Completer<void>();
@@ -598,6 +600,23 @@ class AudioPlayerService {
   }
 
   @visibleForTesting
+  static String sanitizeErrorForTest(Object error) => _sanitizeError(error);
+
+  @visibleForTesting
+  YouTubeCancelToken? get activeYtmResolveTokenForTest =>
+      _activeYtmResolveToken;
+
+  @visibleForTesting
+  void resetYtmRecoveryStateForTest() {
+    _ytmRecoverySongId = null;
+    _ytmRecoveryCount = 0;
+    _lastYtmRecoveryAt = null;
+  }
+
+  @visibleForTesting
+  bool allowProxyInTest = false;
+
+  @visibleForTesting
   void setReplayGainCacheForTest(String filePath, ReplayGainData data) {
     _putBoundedReplayGainCache(filePath, data);
   }
@@ -657,7 +676,8 @@ class AudioPlayerService {
 
   static String _sanitizeError(Object error) {
     final text = error.toString();
-    return text.replaceAllMapped(
+    final scrubbed = CrashReporter.scrubSensitiveData(text);
+    return scrubbed.replaceAllMapped(
       RegExp(r'([?&](?:sig|lsig|ip|expire|token|sapisid|key|auth)=)[^&\s]+',
           caseSensitive: false),
       (m) => '${m.group(1)}[REDACTED]',
@@ -1296,7 +1316,8 @@ class AudioPlayerService {
     unawaited(_persistSavedWasPlaying(false));
   }
 
-  void _handlePlaybackStreamError(String sanitizedError) {
+  void _handlePlaybackStreamError(String rawError) {
+    final sanitizedError = _sanitizeError(rawError);
     final s = _stateController.value;
     final currentSong = s.currentSong;
     final isYtm = currentSong != null && currentSong.filePath.startsWith('ytm://');
@@ -1344,23 +1365,51 @@ class AudioPlayerService {
     final videoId = YouTubeMusicService.extractVideoId(song.filePath);
     if (videoId == null) return;
 
+    final gen = _loadGeneration;
+    _activeYtmResolveToken?.cancel();
+    final resolveToken = YouTubeCancelToken();
+    _activeYtmResolveToken = resolveToken;
+
+    bool isPreLoadStale() =>
+        _isDisposed ||
+        resolveToken.isCancelled ||
+        gen != _loadGeneration ||
+        _stateController.value.currentIndex != index ||
+        index < 0 ||
+        index >= _queue.length ||
+        _queue[index].id != song.id;
+
     try {
       await YouTubeBackend.instance.resolveStream(
         videoId,
         quality: _streamQuality,
         forceRefresh: true,
+        cancelToken: resolveToken,
       );
-      if (_isDisposed || index >= _queue.length || _queue[index].id != song.id) {
-        return;
-      }
+      if (isPreLoadStale()) return;
+
       await _loadIndex(index);
-      if (resumePosition > Duration.zero && !_isDisposed) {
+      final expectedPostLoadGen = gen + 1;
+      bool isPostLoadStale() =>
+          _isDisposed ||
+          expectedPostLoadGen != _loadGeneration ||
+          _stateController.value.currentIndex != index ||
+          index < 0 ||
+          index >= _queue.length ||
+          _queue[index].id != song.id;
+
+      if (isPostLoadStale()) return;
+      if (resumePosition > Duration.zero) {
         await seek(resumePosition);
       }
-      if (wasPlaying && !_isDisposed && _stateController.value.lastError == null) {
+      if (isPostLoadStale()) return;
+      if (wasPlaying && _stateController.value.lastError == null) {
         await play();
       }
+    } on YouTubeCancelledException {
+      return;
     } catch (e) {
+      if (isPreLoadStale()) return;
       unawaited(_persistSavedWasPlaying(false));
       _emitState(
         _stateController.value.copyWith(
@@ -1368,6 +1417,10 @@ class AudioPlayerService {
           lastError: _sanitizeError(e),
         ),
       );
+    } finally {
+      if (identical(_activeYtmResolveToken, resolveToken)) {
+        _activeYtmResolveToken = null;
+      }
     }
   }
 
@@ -2543,6 +2596,13 @@ class AudioPlayerService {
     ++_queueCallSeq;
     ++_loadGeneration;
     ++_smartQueueGeneration;
+    _activeYtmResolveToken?.cancel();
+    _activeYtmResolveToken = null;
+    final prevProxyKey = _activeProxyStreamKey;
+    if (prevProxyKey != null) {
+      _activeProxyStreamKey = null;
+      YouTubeStreamProxy.instance.unregisterStream(prevProxyKey);
+    }
     _clearTrackTransition();
     _cancelCrossfade(resetEnvelope: true);
     _pendingFadeInGeneration = null;
@@ -2958,6 +3018,14 @@ class AudioPlayerService {
     var song = _queue[index];
     final gen = ++_loadGeneration;
     _activeYtmResolveToken?.cancel();
+    final incomingVideoId = song.filePath.startsWith('ytm://')
+        ? YouTubeMusicService.extractVideoId(song.filePath)
+        : null;
+    final prevProxyKey = _activeProxyStreamKey;
+    if (prevProxyKey != null && prevProxyKey != incomingVideoId) {
+      _activeProxyStreamKey = null;
+      YouTubeStreamProxy.instance.unregisterStream(prevProxyKey);
+    }
     final resolveToken = song.filePath.startsWith('ytm://')
         ? (_activeYtmResolveToken = YouTubeCancelToken())
         : null;
@@ -3038,20 +3106,31 @@ class AudioPlayerService {
           _cacheYtmLoudness(ytmVideoId, resolved.loudnessDb!);
         }
         if (!resolved.requiresProxy ||
-            Platform.environment.containsKey('FLUTTER_TEST')) {
+            (Platform.environment.containsKey('FLUTTER_TEST') &&
+                !allowProxyInTest)) {
           audioUri = Uri.parse(resolved.url);
           streamHeaders = resolved.headers;
         } else {
+          final targetVideoId = ytmVideoId;
           audioUri = await YouTubeStreamProxy.instance.registerStream(
-            key: ytmVideoId,
+            key: targetVideoId,
             stream: resolved,
-            onRefreshStream: (key) => YouTubeBackend.instance.resolveStream(
-              key,
-              quality: _streamQuality,
-              forceRefresh: true,
-            ),
+            onRefreshStream: (key) async {
+              if (gen != _loadGeneration || _isDisposed) return null;
+              final refreshed = await YouTubeBackend.instance.resolveStream(
+                key,
+                quality: _streamQuality,
+                forceRefresh: true,
+              );
+              if (gen != _loadGeneration || _isDisposed) return null;
+              return refreshed;
+            },
           );
-          if (gen != _loadGeneration || _isDisposed) return;
+          if (gen != _loadGeneration || _isDisposed) {
+            YouTubeStreamProxy.instance.unregisterStream(targetVideoId);
+            return;
+          }
+          _activeProxyStreamKey = targetVideoId;
           streamHeaders = const {};
         }
         song = song.copyWith(
@@ -3092,20 +3171,31 @@ class AudioPlayerService {
           final Uri retryUri;
           final Map<String, String> retryHeaders;
           if (!refreshed.requiresProxy ||
-              Platform.environment.containsKey('FLUTTER_TEST')) {
+              (Platform.environment.containsKey('FLUTTER_TEST') &&
+                  !allowProxyInTest)) {
             retryUri = Uri.parse(refreshed.url);
             retryHeaders = refreshed.headers;
           } else {
+            final targetVideoId = ytmVideoId;
             retryUri = await YouTubeStreamProxy.instance.registerStream(
-              key: ytmVideoId,
+              key: targetVideoId,
               stream: refreshed,
-              onRefreshStream: (key) => YouTubeBackend.instance.resolveStream(
-                key,
-                quality: _streamQuality,
-                forceRefresh: true,
-              ),
+              onRefreshStream: (key) async {
+                if (gen != _loadGeneration || _isDisposed) return null;
+                final next = await YouTubeBackend.instance.resolveStream(
+                  key,
+                  quality: _streamQuality,
+                  forceRefresh: true,
+                );
+                if (gen != _loadGeneration || _isDisposed) return null;
+                return next;
+              },
             );
-            if (gen != _loadGeneration || _isDisposed) return;
+            if (gen != _loadGeneration || _isDisposed) {
+              YouTubeStreamProxy.instance.unregisterStream(targetVideoId);
+              return;
+            }
+            _activeProxyStreamKey = targetVideoId;
             retryHeaders = const {};
           }
           song = song.copyWith(
@@ -4443,6 +4533,11 @@ class AudioPlayerService {
     _isTransitioningTrack = false;
     _activeYtmResolveToken?.cancel();
     _activeYtmResolveToken = null;
+    final prevProxyKey = _activeProxyStreamKey;
+    if (prevProxyKey != null) {
+      _activeProxyStreamKey = null;
+      YouTubeStreamProxy.instance.unregisterStream(prevProxyKey);
+    }
     _saveQueueDebounceTimer?.cancel();
     _saveQueueDebounceTimer = null;
     _fadeCancelled = true;

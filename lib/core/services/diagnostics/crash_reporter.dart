@@ -27,12 +27,27 @@ class CrashReporter {
   Future<void> _ioQueue = Future<void>.value();
 
   static final RegExp _authSchemeHeaderPattern = RegExp(
-    r'(Authorization\s*:\s*(?:SAPISIDHASH|Bearer|Basic)\s+)[^\r\n,;}\x22\x27]+',
+    r'(Authorization\s*:\s*(?:SAPISID(?:1P|3P)?HASH|Bearer|Basic)\s+)[^\r\n,;}\x22\x27]+',
     caseSensitive: false,
   );
 
   static final RegExp _authGenericHeaderPattern = RegExp(
-    r'(Authorization\s*:\s*)(?!(?:SAPISIDHASH|Bearer|Basic)\s+\[REDACTED\])[^\r\n}\x22\x27]+',
+    r'(Authorization\s*:\s*)(?!(?:SAPISID(?:1P|3P)?HASH|Bearer|Basic)\s+\[REDACTED\])[^\r\n}\x22\x27]+',
+    caseSensitive: false,
+  );
+
+  static final RegExp _standaloneSapisidHashPattern = RegExp(
+    r'\b(SAPISID(?:1P|3P)?HASH\s+)(?!\[REDACTED\])[^\s,;}\x22\x27\r\n]+',
+    caseSensitive: false,
+  );
+
+  static final RegExp _jsonDoubleQuotedSensitiveFieldPattern = RegExp(
+    r'(\x22(?:(?:set-)?cookie|authorization)\x22\s*:\s*\x22)(?:\\.|[^\\\x22\r\n])*(\x22)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _jsonSingleQuotedSensitiveFieldPattern = RegExp(
+    r"('(?:(?:set-)?cookie|authorization)'\s*:\s*')(?:\\.|[^\\'\r\n])*(')",
     caseSensitive: false,
   );
 
@@ -42,7 +57,7 @@ class CrashReporter {
   );
 
   static final RegExp _cookieKeyValuePattern = RegExp(
-    r'(^|[^A-Za-z0-9_-])(__Secure-1PAPISID|__Secure-3PAPISID|__Secure-1PSIDCC|__Secure-3PSIDCC|__Secure-1PSIDTS|__Secure-3PSIDTS|__Secure-1PSID|__Secure-3PSID|VISITOR_INFO1_LIVE|LOGIN_INFO|SAPISID|APISID|SIDCC|HSID|SSID|SID|YSC)(\x22?\s*[=:]\s*\x22?)([^\s;,&\x22\x27}\r\n]+)',
+    r'(^|[^A-Za-z0-9_-])(__Secure-1PAPISID|__Secure-3PAPISID|__Secure-1PSIDCC|__Secure-3PSIDCC|__Secure-1PSIDTS|__Secure-3PSIDTS|__Secure-1PSID|__Secure-3PSID|__Secure-OSID|VISITOR_INFO1_LIVE|LOGIN_INFO|SAPISID|PAPISID|APISID|SIDCC|HSID|SSID|PSID|OSID|SOCS|SID|YSC|NID|AEC)(\x22?\s*[=:]\s*\x22?)([^\s;,&\x22\x27}\r\n]+)',
   );
 
   static final RegExp _googHeaderPattern = RegExp(
@@ -51,12 +66,17 @@ class CrashReporter {
   );
 
   static final RegExp _sensitiveQueryParamPattern = RegExp(
-    r'([?&])(lsig|sig|expire|token|cpn|ip|n)=([^&\s#\x22\x27<>)\]]+)',
+    r'([?&])(lsig|sig|s|pot|expire|token|cpn|ip|n)=([^&\s#\x22\x27<>)\]]+)',
     caseSensitive: false,
   );
 
   static final RegExp _encodedQueryParamPattern = RegExp(
-    r'(%3F|%26)(lsig|sig|expire|token|cpn|ip|n)%3D((?:(?!%26)[^\s&\x22\x27<>)\]])+)',
+    r'(%3F|%26)(lsig|sig|s|pot|expire|token|cpn|ip|n)%3D((?:(?!%26)[^\s&\x22\x27<>)\]])+)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _sensitivePathParamPattern = RegExp(
+    r'(/(?:lsig|sig|ip|n)/)([^/\s?#\x22\x27<>)\]]+)',
     caseSensitive: false,
   );
 
@@ -119,11 +139,23 @@ class CrashReporter {
 
     var scrubbed = input;
     scrubbed = scrubbed.replaceAllMapped(
+      _jsonDoubleQuotedSensitiveFieldPattern,
+      (m) => '${m[1]}[REDACTED]${m[2]}',
+    );
+    scrubbed = scrubbed.replaceAllMapped(
+      _jsonSingleQuotedSensitiveFieldPattern,
+      (m) => '${m[1]}[REDACTED]${m[2]}',
+    );
+    scrubbed = scrubbed.replaceAllMapped(
       _authSchemeHeaderPattern,
       (m) => '${m[1]}[REDACTED]',
     );
     scrubbed = scrubbed.replaceAllMapped(
       _authGenericHeaderPattern,
+      (m) => '${m[1]}[REDACTED]',
+    );
+    scrubbed = scrubbed.replaceAllMapped(
+      _standaloneSapisidHashPattern,
       (m) => '${m[1]}[REDACTED]',
     );
     scrubbed = scrubbed.replaceAllMapped(
@@ -145,6 +177,10 @@ class CrashReporter {
     scrubbed = scrubbed.replaceAllMapped(
       _encodedQueryParamPattern,
       (m) => '${m[1]}${m[2]}%3D[REDACTED]',
+    );
+    scrubbed = scrubbed.replaceAllMapped(
+      _sensitivePathParamPattern,
+      (m) => '${m[1]}[REDACTED]',
     );
     return scrubbed;
   }

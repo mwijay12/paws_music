@@ -14,11 +14,64 @@ typedef UpstreamUriMapper = Uri Function(Uri upstreamUri);
 class _RegisteredStreamEntry {
   const _RegisteredStreamEntry({
     required this.stream,
+    required this.registrationId,
     this.onRefreshStream,
   });
 
   final ResolvedAudioStream stream;
+  final int registrationId;
   final StreamRefreshCallback? onRefreshStream;
+}
+
+class _ActiveProxyRequest {
+  bool aborted = false;
+  HttpClientRequest? _currentUpstreamRequest;
+  final List<VoidCallback> _abortListeners = [];
+
+  void attachRequest(HttpClientRequest req) {
+    if (aborted) {
+      try {
+        req.abort();
+      } catch (_) {}
+      return;
+    }
+    _currentUpstreamRequest = req;
+  }
+
+  void detachRequest(HttpClientRequest req) {
+    if (identical(_currentUpstreamRequest, req)) {
+      _currentUpstreamRequest = null;
+    }
+  }
+
+  void onAbort(VoidCallback listener) {
+    if (aborted) {
+      try {
+        listener();
+      } catch (_) {}
+      return;
+    }
+    _abortListeners.add(listener);
+  }
+
+  void abort() {
+    if (aborted) return;
+    aborted = true;
+    final req = _currentUpstreamRequest;
+    _currentUpstreamRequest = null;
+    if (req != null) {
+      try {
+        req.abort();
+      } catch (_) {}
+    }
+    final listeners = List<VoidCallback>.from(_abortListeners);
+    _abortListeners.clear();
+    for (final listener in listeners) {
+      try {
+        listener();
+      } catch (_) {}
+    }
+  }
 }
 
 /// Local loopback HTTP proxy that translates ExoPlayer unbounded or large
@@ -30,6 +83,7 @@ class YouTubeStreamProxy {
     this.maxChunkRetries = 2,
     this.retryBaseDelay = const Duration(milliseconds: 250),
     this.chunkReadTimeout = const Duration(seconds: 20),
+    this.chunkWriteTimeout = const Duration(seconds: 20),
     this.upstreamRequestTimeout = const Duration(seconds: 15),
     this.failoverUrlResolver = computeSecondHostUrl,
     this.upstreamUriMapper,
@@ -131,12 +185,16 @@ class YouTubeStreamProxy {
   final int maxChunkRetries;
   final Duration retryBaseDelay;
   final Duration chunkReadTimeout;
+  final Duration chunkWriteTimeout;
   final Duration upstreamRequestTimeout;
   final FailoverUrlResolver failoverUrlResolver;
   final UpstreamUriMapper? upstreamUriMapper;
   final String _sessionToken;
 
   final Map<String, _RegisteredStreamEntry> _streams = {};
+  final Map<String, Set<_ActiveProxyRequest>> _activeRequestsByKey = {};
+  final Map<String, ({int registrationId, Future<_RegisteredStreamEntry?> future})>
+      _inflightRefreshes = {};
   HttpServer? _server;
   Future<void>? _startFuture;
   HttpClient? _client;
@@ -147,9 +205,55 @@ class YouTubeStreamProxy {
   int get registeredStreamCount => _streams.length;
   @visibleForTesting
   String get sessionTokenForTest => _sessionToken;
+  @visibleForTesting
+  bool hasRegisteredStreamForTest(String key) => _streams.containsKey(key);
+  @visibleForTesting
+  int get activeRequestCountForTest => _activeRequestsByKey.values
+      .fold<int>(0, (sum, set) => sum + set.length);
+  @visibleForTesting
+  int activeRequestCountForKeyForTest(String key) =>
+      _activeRequestsByKey[key]?.length ?? 0;
+
+  void _abortActiveRequestsForKey(String key) {
+    final active = _activeRequestsByKey.remove(key);
+    if (active == null || active.isEmpty) return;
+    for (final req in List<_ActiveProxyRequest>.from(active)) {
+      req.abort();
+    }
+  }
+
+  /// Unregisters [key], cancels any coalesced refresh state for it, and aborts
+  /// all in-flight upstream requests currently serving [key].
+  void unregisterStream(String key) {
+    _streams.remove(key);
+    _inflightRefreshes.remove(key);
+    _abortActiveRequestsForKey(key);
+  }
 
   void clearAllStreams() {
     _streams.clear();
+    _inflightRefreshes.clear();
+    final keys = List<String>.from(_activeRequestsByKey.keys);
+    for (final key in keys) {
+      _abortActiveRequestsForKey(key);
+    }
+    _activeRequestsByKey.clear();
+  }
+
+  /// Closes and recreates the upstream [HttpClient] pool so stale keep-alive
+  /// sockets are discarded cleanly after network transitions (e.g. Wi-Fi <->
+  /// cellular). Registered streams remain active for immediate recovery.
+  void resetConnections() {
+    final previousClient = _client;
+    if (previousClient == null) return;
+    _client = HttpClient()
+      ..autoUncompress = false
+      ..connectionTimeout = upstreamRequestTimeout;
+    previousClient.close(force: true);
+    AppLogger.instance.debug(
+      'Reset upstream HTTP connection pool',
+      tag: 'YTM-Proxy',
+    );
   }
 
   Future<void> ensureStarted() {
@@ -180,20 +284,24 @@ class YouTubeStreamProxy {
     StreamRefreshCallback? onRefreshStream,
   }) async {
     await ensureStarted();
+    _registrationSeq++;
+    final regId = _registrationSeq;
     _streams.remove(key);
+    _inflightRefreshes.remove(key);
     _streams[key] = _RegisteredStreamEntry(
       stream: stream,
+      registrationId: regId,
       onRefreshStream: onRefreshStream,
     );
     while (_streams.length > maxRegisteredStreams) {
-      _streams.remove(_streams.keys.first);
+      final evictedKey = _streams.keys.first;
+      unregisterStream(evictedKey);
     }
-    _registrationSeq++;
     return Uri.http(
       '127.0.0.1:${_server!.port}',
       '/stream/${Uri.encodeComponent(key)}',
       {
-        'v': '$_registrationSeq',
+        'v': '$regId',
         'token': _sessionToken,
       },
     );
@@ -202,6 +310,9 @@ class YouTubeStreamProxy {
   Future<void> _handleRequest(HttpRequest request) async {
     final response = request.response;
     var headersSent = false;
+    var forceDestroyOnClose = false;
+    String? trackedKey;
+    _ActiveProxyRequest? activeReq;
     try {
       final path = request.uri.path;
       if (!path.startsWith('/stream/')) {
@@ -217,7 +328,19 @@ class YouTubeStreamProxy {
         return;
       }
 
-      final key = Uri.decodeComponent(path.substring('/stream/'.length));
+      final String key;
+      try {
+        key = Uri.decodeComponent(path.substring('/stream/'.length));
+      } on ArgumentError {
+        response.statusCode = HttpStatus.badRequest;
+        await response.close();
+        return;
+      } on FormatException {
+        response.statusCode = HttpStatus.badRequest;
+        await response.close();
+        return;
+      }
+
       final initialEntry = _streams[key];
       if (initialEntry == null) {
         response.statusCode = HttpStatus.notFound;
@@ -233,15 +356,39 @@ class YouTubeStreamProxy {
         return;
       }
 
+      trackedKey = key;
+      activeReq = _ActiveProxyRequest();
+      _activeRequestsByKey
+          .putIfAbsent(key, () => <_ActiveProxyRequest>{})
+          .add(activeReq);
+
+      var clientDisconnected = false;
+      activeReq.onAbort(() {
+        clientDisconnected = true;
+        forceDestroyOnClose = true;
+      });
+      unawaited(
+        response.done.then(
+          (_) {
+            clientDisconnected = true;
+          },
+          onError: (_) {
+            clientDisconnected = true;
+          },
+        ),
+      );
+
       void applyFailoverUrl(String failoverUrl) {
         if (failoverUrl == stream.url) return;
         stream = _withStreamUrl(stream, failoverUrl);
         final updatedEntry = _RegisteredStreamEntry(
           stream: stream,
+          registrationId: activeEntry.registrationId,
           onRefreshStream: activeEntry.onRefreshStream,
         );
         activeEntry = updatedEntry;
-        if (_streams.containsKey(key)) {
+        final live = _streams[key];
+        if (live != null && live.registrationId == activeEntry.registrationId) {
           _streams[key] = updatedEntry;
         }
       }
@@ -249,18 +396,32 @@ class YouTubeStreamProxy {
       var totalLength = await _resolveTotalLength(
         stream,
         onFailoverUrl: applyFailoverUrl,
+        activeRequest: activeReq,
       );
+      if (clientDisconnected || activeReq.aborted) {
+        await _closeResponseSafely(response, forceDestroy: true);
+        return;
+      }
       if ((totalLength == null || totalLength <= 0) &&
           activeEntry.onRefreshStream != null) {
         final refreshed = await _tryRefreshStream(key, activeEntry);
+        if (clientDisconnected || activeReq.aborted) {
+          await _closeResponseSafely(response, forceDestroy: true);
+          return;
+        }
         if (refreshed != null) {
           stream = refreshed.stream;
           activeEntry = refreshed;
           totalLength = await _resolveTotalLength(
             stream,
             onFailoverUrl: applyFailoverUrl,
+            activeRequest: activeReq,
           );
         }
+      }
+      if (clientDisconnected || activeReq.aborted) {
+        await _closeResponseSafely(response, forceDestroy: true);
+        return;
       }
       if (totalLength == null || totalLength <= 0) {
         response.statusCode = HttpStatus.badGateway;
@@ -300,16 +461,10 @@ class YouTubeStreamProxy {
       // upstream URL surfaces cleanly as HTTP 502 to ExoPlayer.
       var cursor = start;
       var activeChunkSize = chunkSizeBytes;
-      var clientDisconnected = false;
       var chunkRetries = 0;
       var refreshedForRange = false;
-      unawaited(
-        response.done.catchError((_) {
-          clientDisconnected = true;
-        }),
-      );
 
-      while (cursor <= end && !clientDisconnected) {
+      while (cursor <= end && !clientDisconnected && !activeReq.aborted) {
         final isFirstChunkFromZero =
             start == 0 && cursor == 0 && firstChunkSizeBytes > 0;
         final effectiveChunkSize = isFirstChunkFromZero
@@ -321,7 +476,14 @@ class YouTubeStreamProxy {
           cursor,
           chunkEnd,
           onFailoverUrl: applyFailoverUrl,
+          activeRequest: activeReq,
         );
+        if (clientDisconnected || activeReq.aborted) {
+          if (upRes != null) {
+            await _abortResponseBody(upRes);
+          }
+          break;
+        }
         if (upRes == null ||
             (upRes.statusCode != HttpStatus.partialContent &&
                 upRes.statusCode != HttpStatus.ok)) {
@@ -342,7 +504,28 @@ class YouTubeStreamProxy {
               !refreshedForRange) {
             refreshedForRange = true;
             final refreshed = await _tryRefreshStream(key, activeEntry);
+            if (clientDisconnected || activeReq.aborted) {
+              break;
+            }
             if (refreshed != null) {
+              if (headersSent) {
+                final mimeChanged = refreshed.stream.mimeType
+                        .trim()
+                        .toLowerCase() !=
+                    stream.mimeType.trim().toLowerCase();
+                final lengthChanged = refreshed.stream.contentLength > 0 &&
+                    refreshed.stream.contentLength != totalLength;
+                if (mimeChanged || lengthChanged) {
+                  AppLogger.instance.warn(
+                    'Aborting mid-stream refresh for $key due to framing mismatch '
+                    '(mime: ${stream.mimeType} -> ${refreshed.stream.mimeType}, '
+                    'len: $totalLength -> ${refreshed.stream.contentLength})',
+                    tag: 'YTM-Proxy',
+                  );
+                  await _closeResponseSafely(response, forceDestroy: true);
+                  return;
+                }
+              }
               activeEntry = refreshed;
               stream = refreshed.stream;
               continue;
@@ -354,7 +537,8 @@ class YouTubeStreamProxy {
               (status != null && status >= 500 && status < 600);
           if (isRetryableFailure &&
               chunkRetries < maxChunkRetries &&
-              !clientDisconnected) {
+              !clientDisconnected &&
+              !activeReq.aborted) {
             final delay = _computeRetryDelay(chunkRetries, retryAfterHeader);
             chunkRetries++;
             AppLogger.instance.warn(
@@ -375,9 +559,24 @@ class YouTubeStreamProxy {
             response.statusCode = HttpStatus.badGateway;
             await response.close();
           } else {
-            await _closeResponseSafely(response);
+            await _closeResponseSafely(response, forceDestroy: true);
           }
           return;
+        }
+
+        if (headersSent && upRes.statusCode == HttpStatus.partialContent) {
+          final crTotal = _parseTotalFromContentRange(
+            upRes.headers.value(HttpHeaders.contentRangeHeader),
+          );
+          if (crTotal != null && crTotal != totalLength) {
+            await _abortResponseBody(upRes);
+            AppLogger.instance.warn(
+              'Aborting mid-stream chunk for $key due to Content-Range total mismatch ($totalLength -> $crTotal)',
+              tag: 'YTM-Proxy',
+            );
+            await _closeResponseSafely(response, forceDestroy: true);
+            return;
+          }
         }
 
         if (!headersSent) {
@@ -398,10 +597,14 @@ class YouTubeStreamProxy {
           response,
           isClientDisconnected: () => clientDisconnected,
           onClientDisconnected: () => clientDisconnected = true,
+          activeRequest: activeReq,
         );
 
         cursor += piped.bytesWritten;
-        if (clientDisconnected) {
+        if (piped.writeStalled) {
+          forceDestroyOnClose = true;
+        }
+        if (clientDisconnected || activeReq.aborted) {
           break;
         }
         if (piped.error != null) {
@@ -434,7 +637,7 @@ class YouTubeStreamProxy {
             tag: 'YTM-Proxy',
             error: piped.error,
           );
-          await _closeResponseSafely(response);
+          await _closeResponseSafely(response, forceDestroy: true);
           return;
         }
 
@@ -443,7 +646,10 @@ class YouTubeStreamProxy {
         if (piped.bytesWritten == 0) break;
       }
 
-      await _closeResponseSafely(response);
+      await _closeResponseSafely(
+        response,
+        forceDestroy: forceDestroyOnClose || activeReq.aborted,
+      );
     } on SocketException {
       // Client closed socket mid-stream (normal during seek/track switch).
     } on HttpException {
@@ -459,20 +665,46 @@ class YouTubeStreamProxy {
           response.statusCode = HttpStatus.badGateway;
         } catch (_) {}
       }
-      await _closeResponseSafely(response);
+      await _closeResponseSafely(response, forceDestroy: forceDestroyOnClose);
+    } finally {
+      if (trackedKey != null && activeReq != null) {
+        final set = _activeRequestsByKey[trackedKey];
+        set?.remove(activeReq);
+        if (set != null && set.isEmpty) {
+          _activeRequestsByKey.remove(trackedKey);
+        }
+      }
     }
   }
 
-  Future<({int bytesWritten, Object? error})> _pipeChunkWithBackpressure(
+  Future<({int bytesWritten, Object? error, bool writeStalled})>
+      _pipeChunkWithBackpressure(
     HttpClientResponse upRes,
     HttpResponse response, {
     required bool Function() isClientDisconnected,
     required VoidCallback onClientDisconnected,
+    _ActiveProxyRequest? activeRequest,
   }) async {
     var receivedInChunk = 0;
+    var writeStalled = false;
     final sub = upRes.listen(null);
     final completer = Completer<void>();
     Timer? readTimer;
+    Timer? writeTimer;
+
+    void cancelTimers() {
+      readTimer?.cancel();
+      readTimer = null;
+      writeTimer?.cancel();
+      writeTimer = null;
+    }
+
+    void abortForDisconnect() {
+      cancelTimers();
+      onClientDisconnected();
+      unawaited(sub.cancel().catchError((_) {}));
+      if (!completer.isCompleted) completer.complete();
+    }
 
     void resetReadTimer() {
       readTimer?.cancel();
@@ -480,55 +712,88 @@ class YouTubeStreamProxy {
         if (!completer.isCompleted) {
           completer.completeError(
             TimeoutException(
-              'Upstream stream chunk read timed out after ${chunkReadTimeout.inSeconds}s',
+              'Upstream stream chunk read timed out after ${chunkReadTimeout.inMilliseconds}ms',
             ),
           );
         }
       });
     }
 
+    activeRequest?.onAbort(abortForDisconnect);
+
+    if (isClientDisconnected() || (activeRequest?.aborted ?? false)) {
+      abortForDisconnect();
+      await sub.cancel().catchError((_) {});
+      return (bytesWritten: 0, error: null, writeStalled: false);
+    }
+
     resetReadTimer();
 
     sub.onData((List<int> data) {
-      if (isClientDisconnected()) {
-        readTimer?.cancel();
-        unawaited(sub.cancel().catchError((_) {}));
-        if (!completer.isCompleted) completer.complete();
+      if (isClientDisconnected() || (activeRequest?.aborted ?? false)) {
+        abortForDisconnect();
         return;
       }
 
       sub.pause();
       readTimer?.cancel();
+      readTimer = null;
       receivedInChunk += data.length;
 
       try {
         response.add(data);
       } catch (_) {
-        onClientDisconnected();
-        unawaited(sub.cancel().catchError((_) {}));
-        if (!completer.isCompleted) completer.complete();
+        abortForDisconnect();
         return;
       }
 
+      writeTimer?.cancel();
+      writeTimer = Timer(chunkWriteTimeout, () {
+        writeStalled = true;
+        AppLogger.instance.warn(
+          'Downstream response flush timed out after ${chunkWriteTimeout.inMilliseconds}ms; aborting stalled consumer',
+          tag: 'YTM-Proxy',
+        );
+        abortForDisconnect();
+        try {
+          response.addError(
+            TimeoutException(
+              'Downstream response flush timed out after ${chunkWriteTimeout.inMilliseconds}ms',
+            ),
+          );
+        } catch (_) {}
+        _closeResponseFireAndForget(response);
+      });
+
       unawaited(
         response.flush().then((_) {
-          if (isClientDisconnected() || completer.isCompleted) return;
+          writeTimer?.cancel();
+          writeTimer = null;
+          if (writeStalled) {
+            _closeResponseFireAndForget(response);
+            return;
+          }
+          if (isClientDisconnected() ||
+              (activeRequest?.aborted ?? false) ||
+              completer.isCompleted) {
+            return;
+          }
           resetReadTimer();
           sub.resume();
         }).catchError((_) {
-          onClientDisconnected();
-          readTimer?.cancel();
-          unawaited(sub.cancel().catchError((_) {}));
-          if (!completer.isCompleted) completer.complete();
+          if (writeStalled) {
+            _closeResponseFireAndForget(response);
+          }
+          abortForDisconnect();
         }),
       );
     });
     sub.onError((Object e) {
-      readTimer?.cancel();
+      cancelTimers();
       if (!completer.isCompleted) completer.completeError(e);
     });
     sub.onDone(() {
-      readTimer?.cancel();
+      cancelTimers();
       if (!completer.isCompleted) completer.complete();
     });
 
@@ -538,10 +803,14 @@ class YouTubeStreamProxy {
     } catch (e) {
       streamError = e;
     } finally {
-      readTimer?.cancel();
+      cancelTimers();
       await sub.cancel().catchError((_) {});
     }
-    return (bytesWritten: receivedInChunk, error: streamError);
+    return (
+      bytesWritten: receivedInChunk,
+      error: streamError,
+      writeStalled: writeStalled,
+    );
   }
 
   Future<_RegisteredStreamEntry?> _tryRefreshStream(
@@ -550,17 +819,49 @@ class YouTubeStreamProxy {
   ) async {
     final cb = current.onRefreshStream;
     if (cb == null) return null;
-    try {
-      final refreshed = await cb(key);
-      if (refreshed == null) return null;
-      final updated = _RegisteredStreamEntry(
-        stream: refreshed,
-        onRefreshStream: cb,
-      );
-      _streams[key] = updated;
-      return updated;
-    } catch (_) {
+
+    final liveBefore = _streams[key];
+    if (liveBefore == null ||
+        liveBefore.registrationId != current.registrationId) {
       return null;
+    }
+
+    final inflight = _inflightRefreshes[key];
+    if (inflight != null && inflight.registrationId == current.registrationId) {
+      return inflight.future;
+    }
+
+    final refreshFuture = () async {
+      try {
+        final refreshed = await cb(key);
+        if (refreshed == null) return null;
+        final liveAfter = _streams[key];
+        if (liveAfter == null ||
+            liveAfter.registrationId != current.registrationId) {
+          return null;
+        }
+        final updated = _RegisteredStreamEntry(
+          stream: refreshed,
+          registrationId: current.registrationId,
+          onRefreshStream: cb,
+        );
+        _streams[key] = updated;
+        return updated;
+      } catch (_) {
+        return null;
+      }
+    }();
+
+    _inflightRefreshes[key] = (
+      registrationId: current.registrationId,
+      future: refreshFuture,
+    );
+    try {
+      return await refreshFuture;
+    } finally {
+      if (identical(_inflightRefreshes[key]?.future, refreshFuture)) {
+        _inflightRefreshes.remove(key);
+      }
     }
   }
 
@@ -577,15 +878,57 @@ class YouTubeStreamProxy {
     return Duration(milliseconds: min(scaledMs, 5000));
   }
 
-  Future<void> _closeResponseSafely(HttpResponse response) async {
+  void _closeResponseFireAndForget(HttpResponse response) {
     try {
-      await response.close();
+      unawaited(response.close().catchError((_) {}));
+    } catch (_) {
+      // response.close() throws synchronously (StateError: StreamSink is bound
+      // to a stream) if a previous response.flush() is still pending.
+    }
+  }
+
+  Future<void> _closeResponseSafely(
+    HttpResponse response, {
+    bool forceDestroy = false,
+  }) async {
+    if (forceDestroy) {
+      try {
+        final socket = await response.detachSocket(writeHeaders: false);
+        socket.destroy();
+        return;
+      } catch (_) {
+        // detachSocket throws synchronously if headers were already sent;
+        // signal error and close asynchronously so stalled flushes never hang.
+        try {
+          response.addError(const HttpException('Proxy stream aborted'));
+        } catch (_) {}
+        _closeResponseFireAndForget(response);
+        return;
+      }
+    }
+    try {
+      await response.close().timeout(const Duration(seconds: 2));
     } catch (_) {
       try {
         final socket = await response.detachSocket(writeHeaders: false);
         socket.destroy();
-      } catch (_) {}
+      } catch (_) {
+        try {
+          response.addError(
+            const HttpException('Proxy response close timed out'),
+          );
+        } catch (_) {}
+        _closeResponseFireAndForget(response);
+      }
     }
+  }
+
+  static int? _parseTotalFromContentRange(String? cr) {
+    if (cr == null) return null;
+    final slash = cr.lastIndexOf('/');
+    if (slash == -1) return null;
+    final parsed = int.tryParse(cr.substring(slash + 1).trim());
+    return (parsed != null && parsed > 0) ? parsed : null;
   }
 
   Future<void> _abortResponseBody(HttpClientResponse res) async {
@@ -620,6 +963,7 @@ class YouTubeStreamProxy {
   Future<int?> _resolveTotalLength(
     ResolvedAudioStream stream, {
     void Function(String failoverUrl)? onFailoverUrl,
+    _ActiveProxyRequest? activeRequest,
   }) async {
     if (stream.contentLength > 0) return stream.contentLength;
     final probe = await _fetchUpstreamRange(
@@ -627,17 +971,18 @@ class YouTubeStreamProxy {
       0,
       0,
       onFailoverUrl: onFailoverUrl,
+      activeRequest: activeRequest,
     );
     if (probe == null) return null;
     try {
-      final cr = probe.headers.value(HttpHeaders.contentRangeHeader);
-      if (cr != null) {
-        final slash = cr.lastIndexOf('/');
-        if (slash != -1) {
-          final parsed = int.tryParse(cr.substring(slash + 1).trim());
-          if (parsed != null && parsed > 0) return parsed;
-        }
+      if (probe.statusCode != HttpStatus.ok &&
+          probe.statusCode != HttpStatus.partialContent) {
+        return null;
       }
+      final crTotal = _parseTotalFromContentRange(
+        probe.headers.value(HttpHeaders.contentRangeHeader),
+      );
+      if (crTotal != null) return crTotal;
       if (probe.contentLength > 0) return probe.contentLength;
       return null;
     } finally {
@@ -653,13 +998,22 @@ class YouTubeStreamProxy {
     int start,
     int end, {
     void Function(String failoverUrl)? onFailoverUrl,
+    _ActiveProxyRequest? activeRequest,
   }) async {
+    if (activeRequest?.aborted ?? false) return null;
     final primaryRes = await _fetchSingleUpstreamRange(
       stream,
       stream.url,
       start,
       end,
+      activeRequest: activeRequest,
     );
+    if (activeRequest?.aborted ?? false) {
+      if (primaryRes != null) {
+        await _abortResponseBody(primaryRes);
+      }
+      return null;
+    }
     if (primaryRes != null &&
         (primaryRes.statusCode == HttpStatus.partialContent ||
             primaryRes.statusCode == HttpStatus.ok)) {
@@ -685,6 +1039,7 @@ class YouTubeStreamProxy {
           secondUrl,
           start,
           end,
+          activeRequest: activeRequest,
         );
         if (secondRes != null &&
             (secondRes.statusCode == HttpStatus.partialContent ||
@@ -702,8 +1057,10 @@ class YouTubeStreamProxy {
     ResolvedAudioStream stream,
     String targetUrl,
     int start,
-    int end,
-  ) async {
+    int end, {
+    _ActiveProxyRequest? activeRequest,
+  }) async {
+    if (activeRequest?.aborted ?? false) return null;
     final client = _client;
     if (client == null) return null;
     HttpClientRequest? req;
@@ -711,6 +1068,12 @@ class YouTubeStreamProxy {
       final parsedUri = Uri.parse(targetUrl);
       final effectiveUri = upstreamUriMapper?.call(parsedUri) ?? parsedUri;
       req = await client.getUrl(effectiveUri).timeout(upstreamRequestTimeout);
+      if (activeRequest != null) {
+        activeRequest.attachRequest(req);
+        if (activeRequest.aborted) {
+          return null;
+        }
+      }
       stream.headers.forEach((k, v) {
         final lower = k.toLowerCase();
         if (lower == 'range' ||
@@ -722,17 +1085,28 @@ class YouTubeStreamProxy {
       });
       req.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
       req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      return await req.close().timeout(upstreamRequestTimeout);
+      final res = await req.close().timeout(upstreamRequestTimeout);
+      if (activeRequest?.aborted ?? false) {
+        await _abortResponseBody(res);
+        return null;
+      }
+      return res;
     } catch (e) {
       try {
         req?.abort();
       } catch (_) {}
-      AppLogger.instance.warn(
-        'Upstream request error',
-        tag: 'YTM-Proxy',
-        error: e,
-      );
+      if (!(activeRequest?.aborted ?? false)) {
+        AppLogger.instance.warn(
+          'Upstream request error',
+          tag: 'YTM-Proxy',
+          error: e,
+        );
+      }
       return null;
+    } finally {
+      if (req != null) {
+        activeRequest?.detachRequest(req);
+      }
     }
   }
 

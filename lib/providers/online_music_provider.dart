@@ -222,11 +222,13 @@ class YtmAccountNotifier extends AsyncNotifier<YouTubeAccountSession?> {
   Future<void> markSessionExpired({bool clearBackendSession = true}) async {
     _lastCookieRotationAt = null;
     final backend = ref.read(youtubeBackendProvider);
+    await ref
+        .read(audioPlayerServiceProvider)
+        .stopAndStripYouTubeTracksOnSignOut();
     if (clearBackendSession) {
-      await ref.read(audioPlayerServiceProvider).stopAndStripYouTubeTracksOnSignOut();
       await backend.signOut();
     } else {
-      backend.invalidateUserCache();
+      await backend.clearSessionArtifacts();
     }
     if (!ref.mounted) return;
     ref.read(ytmAuthExpiredProvider.notifier).setExpired(true);
