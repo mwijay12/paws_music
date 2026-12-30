@@ -10,6 +10,7 @@ abstract final class AppRoutes {
   static const explore = '/explore';
   static const radio = '/radio';
   static const library = '/library';
+  static const shorts = '/library/shorts';
   static const search = '/search';
   static const playlists = '/playlists';
   static const favorites = '/favorites';

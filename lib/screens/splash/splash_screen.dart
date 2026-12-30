@@ -283,7 +283,8 @@ class _SplashScreenState extends State<SplashScreen>
 
   /// Wordmark with tracking-in: letter-spacing settles from wide to
   /// tight while the word rises and fades — a single Text widget so
-  /// semantics/finders keep seeing the full "Audentic" string.
+  /// semantics/finders keep seeing the full "Audenic Music" string.
+  /// FittedBox keeps the longer brand name on narrow screens.
   Widget _buildWordmark(ThemeData theme) {
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
@@ -292,18 +293,21 @@ class _SplashScreenState extends State<SplashScreen>
           : const Duration(milliseconds: 750),
       curve: Curves.easeOutCubic,
       builder: (context, t, _) {
-        final beginSpacing = _premiumMotion ? 7.0 : 1.4;
+        final beginSpacing = _premiumMotion ? 5.5 : 1.4;
         return Opacity(
           opacity: t,
           child: Transform.translate(
             offset: Offset(0, (1 - t) * 14),
-            child: Text(
-              'Audentic',
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: theme.colorScheme.onSurface,
-                letterSpacing:
-                    1.4 + (1 - t) * (beginSpacing - 1.4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                'Audenic Music',
+                style: theme.textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: theme.colorScheme.onSurface,
+                  letterSpacing:
+                      1.4 + (1 - t) * (beginSpacing - 1.4),
+                ),
               ),
             ),
           ),

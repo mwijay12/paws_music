@@ -1569,7 +1569,7 @@ void main() {
       expect(await exportedFile.exists(), isTrue);
       expect(shareCalls, hasLength(1));
       final args = shareCalls.single.arguments as Map<dynamic, dynamic>;
-      expect(args['text'], 'Audentic Library Backup');
+      expect(args['text'], 'Audenic Music Library Backup');
       expect(args['paths'], [exportedFile.path]);
 
       final remainingBackupFiles = docsDir

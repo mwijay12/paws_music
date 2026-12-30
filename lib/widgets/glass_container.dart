@@ -56,8 +56,10 @@ class GlassContainer extends ConsumerWidget {
             : theme.colorScheme.surface);
 
     final baseBlur = (blurOverride ?? appearance.glassBlur).clamp(0.0, 30.0);
+    // Cap the effective sigma: beyond ~20 the frosted look barely
+    // changes but every scroll frame under the glass gets pricier.
     final rawBlur =
-        (baseBlur * appearance.backgroundBlurIntensity).clamp(0.0, 45.0);
+        (baseBlur * appearance.backgroundBlurIntensity).clamp(0.0, 20.0);
     final skipBlurForPerformance =
         freezeDuringMotion || deviceTier == DeviceTier.lowEnd;
     final effectiveBlur =
@@ -72,7 +74,7 @@ class GlassContainer extends ConsumerWidget {
     final borderSide = showBorder
         ? Border.all(
             color: useGlass
-                ? Colors.white.withValues(alpha: isDark ? 0.16 : 0.48)
+                ? Colors.white.withValues(alpha: isDark ? 0.19 : 0.50)
                 : useTonalGlassFallback
                     ? Colors.white.withValues(alpha: isDark ? 0.14 : 0.44)
                     : (isDark
@@ -95,7 +97,7 @@ class GlassContainer extends ConsumerWidget {
 
     final topHighlight = useGlass
         ? Color.alphaBlend(
-            Colors.white.withValues(alpha: isDark ? 0.09 : 0.28),
+            Colors.white.withValues(alpha: isDark ? 0.12 : 0.30),
             surfaceColor,
           )
         : useTonalGlassFallback
@@ -143,15 +145,19 @@ class GlassContainer extends ConsumerWidget {
     );
 
     if (useGlass) {
-      surface = ClipRRect(
-        borderRadius: effectiveRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: effectiveBlur,
-            sigmaY: effectiveBlur,
-            tileMode: TileMode.clamp,
+      // RepaintBoundary isolates the blur layer so scroll-driven
+      // ancestor rebuilds don't force a re-blur of the backdrop.
+      surface = RepaintBoundary(
+        child: ClipRRect(
+          borderRadius: effectiveRadius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(
+              sigmaX: effectiveBlur,
+              sigmaY: effectiveBlur,
+              tileMode: TileMode.clamp,
+            ),
+            child: surface,
           ),
-          child: surface,
         ),
       );
     }

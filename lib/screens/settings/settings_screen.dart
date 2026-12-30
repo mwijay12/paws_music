@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/l10n/app_strings.dart';
@@ -1025,7 +1026,7 @@ class SettingsScreen extends ConsumerWidget {
             subtitle: Text(
               strings.language == AppLanguage.vi
                   ? 'Đồng bộ màu nhấn theo hình nền trên Android 12+. Tự động dùng màu tím Audentic trên phiên bản cũ hơn.'
-                  : 'Match accent colors to your wallpaper on Android 12+. Falls back to Audentic violet on older Android versions.',
+                  : 'Match accent colors to your wallpaper on Android 12+. Falls back to Audenic Music violet on older Android versions.',
             ),
             value: ref.watch(useDynamicColorProvider).value ?? true,
             onChanged: (next) =>
@@ -1552,6 +1553,35 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           ListTile(
+            leading: const Icon(Icons.person_rounded),
+            title: Text(strings.madeByLabel),
+            subtitle: const Text('Mwijay Davie'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.call_rounded),
+            title: Text(strings.developerPhoneLabel),
+            subtitle: const Text('+255 620 641 694'),
+            trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+            onTap: () => _openExternalLink(
+              ctx,
+              Uri.parse('tel:+255620641694'),
+              '+255 620 641 694',
+              strings.copiedToClipboard,
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.language_rounded),
+            title: Text(strings.developerWebsiteLabel),
+            subtitle: const Text('altra.tanzaniareach.com'),
+            trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+            onTap: () => _openExternalLink(
+              ctx,
+              Uri.parse('https://altra.tanzaniareach.com/'),
+              'https://altra.tanzaniareach.com/',
+              strings.copiedToClipboard,
+            ),
+          ),
+          ListTile(
             title: Text(strings.supportedFormatsTitle),
             subtitle: const Text('MP3, FLAC, WAV, AAC, M4A, OGG, OPUS, WEBM'),
           ),
@@ -1581,6 +1611,28 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ];
       },
+    );
+  }
+
+  /// Opens [uri] externally (dialer/browser); if no app handles it,
+  /// copies [clipboardText] instead so the contact is never a dead end.
+  Future<void> _openExternalLink(
+    BuildContext context,
+    Uri uri,
+    String clipboardText,
+    String copiedMessage,
+  ) async {
+    var opened = false;
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      opened = false;
+    }
+    if (opened || !context.mounted) return;
+    await Clipboard.setData(ClipboardData(text: clipboardText));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(copiedMessage)),
     );
   }
 

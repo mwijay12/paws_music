@@ -339,10 +339,10 @@ void main() {
           expect(find.text('Listen Together'), findsNothing);
 
           await tester.scrollUntilVisible(
-            find.text('Audentic ${AppConstants.appVersion}'),
+            find.text('Audenic Music ${AppConstants.appVersion}'),
             200,
           );
-          expect(find.text('Audentic ${AppConstants.appVersion}'), findsOneWidget);
+          expect(find.text('Audenic Music ${AppConstants.appVersion}'), findsOneWidget);
           expect(find.text('1.6.0'), findsNothing);
 
           final scrollable = find.byType(Scrollable).first;

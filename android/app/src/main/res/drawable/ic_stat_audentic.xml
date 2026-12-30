@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+    <!-- Audentic equalizer-bars mark (brand glyph from the launcher
+         logo): four vertical bars of rising height. Notification icons
+         are monochrome silhouettes — the system tints this white. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M3.5,8h2.8v8H3.5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.2,4.5h2.8v15H8.2z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12.9,6.5h2.8v11h-2.8z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M17.6,3h2.8v18h-17.6z" />
+</vector>

@@ -707,7 +707,7 @@ class _LyricCardPreview extends StatelessWidget {
               ),
               const SizedBox(width: 7),
               Text(
-                'Audentic',
+                'Audenic Music',
                 style: TextStyle(
                   fontFamily: baseFontFamily,
                   fontSize: 12,

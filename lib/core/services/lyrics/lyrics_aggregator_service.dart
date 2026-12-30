@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -11,6 +12,11 @@ import 'ttml_parser.dart';
 /// 2. BetterLyrics (TTML word-synced)
 /// 3. SimpMusic Lyrics (by YouTube `videoId`, prefers `richSyncLyrics`)
 /// 4. LRCLib (exact + search fallback)
+/// 5. lyrics.ovh (plain-text, last resort)
+///
+/// Results stream in parallel; the first word-synced (score 3) hit
+/// returns immediately, otherwise the best (score, priority) wins
+/// once every provider has answered or timed out.
 class LyricsAggregatorService {
   LyricsAggregatorService({
     http.Client? client,
@@ -114,26 +120,44 @@ class LyricsAggregatorService {
           )
           .then((text) => (priority: 1, text: text))
           .catchError((_) => (priority: 1, text: null)),
+      if (cleanArtist.isNotEmpty)
+        _fetchFromLyricsOvh(title: cleanTitle, artist: cleanArtist)
+            .then((text) => (priority: 0, text: text))
+            .catchError((_) => (priority: 0, text: null)),
     ];
 
-    final results = await Future.wait(futures);
+    // Fast path: return as soon as a word-synced (score 3) result
+    // lands instead of waiting for every provider's timeout — the
+    // remaining requests finish in the background and are discarded.
+    // Otherwise wait for all and keep the best (score, priority).
+    final completer = Completer<String?>();
+    var pending = futures.length;
     String? bestLyrics;
     var bestScore = 0;
     var bestPriority = -1;
 
-    for (final entry in results) {
+    void consider(({int priority, String? text}) entry) {
       final candidate = entry.text;
       final score = scoreLrcQuality(candidate);
-      if (score <= 0) continue;
-      if (score > bestScore ||
-          (score == bestScore && entry.priority > bestPriority)) {
+      if (score == 3 && !completer.isCompleted) {
+        completer.complete(candidate!.trim());
+      } else if (score > 0 &&
+          (score > bestScore ||
+              (score == bestScore && entry.priority > bestPriority))) {
         bestScore = score;
         bestPriority = entry.priority;
         bestLyrics = candidate!.trim();
       }
+      pending--;
+      if (pending == 0 && !completer.isCompleted) {
+        completer.complete(bestLyrics);
+      }
     }
 
-    return bestLyrics;
+    for (final future in futures) {
+      unawaited(future.then(consider));
+    }
+    return completer.future;
   }
 
   Future<String?> _fetchFromLyricsPlus({
@@ -306,6 +330,34 @@ class LyricsAggregatorService {
         if (converted != null && scoreLrcQuality(converted) > 0) {
           return converted;
         }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// lyrics.ovh (free, no API key): plain-text last-resort source.
+  /// Scores 1 (no timestamps) so it only wins when every synced
+  /// provider misses — still far better than no lyrics at all, and
+  /// its simple endpoint answers fast.
+  Future<String?> _fetchFromLyricsOvh({
+    required String title,
+    required String artist,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        'https://api.lyrics.ovh/v1/${Uri.encodeComponent(artist)}/${Uri.encodeComponent(title)}',
+      );
+      final response = await _client
+          .get(uri, headers: _defaultHeaders)
+          .timeout(_providerTimeout);
+      if (response.statusCode != 200) return null;
+
+      final decoded =
+          jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
+      if (decoded is! Map<String, dynamic>) return null;
+      final lyrics = decoded['lyrics'];
+      if (lyrics is String && lyrics.trim().isNotEmpty) {
+        return lyrics.trim();
       }
     } catch (_) {}
     return null;

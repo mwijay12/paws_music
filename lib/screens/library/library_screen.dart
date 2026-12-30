@@ -20,6 +20,7 @@ import '../../providers/library_provider.dart';
 import '../../providers/music_library_provider.dart';
 import '../../providers/online_music_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/shorts_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../repositories/album_repository.dart';
 import '../../repositories/artist_repository.dart';
@@ -1369,6 +1370,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     required bool includeDeviceCards,
   }) {
     final theme = Theme.of(context);
+    // Watched unconditionally (top of build path) so Riverpod's
+    // dependency tracking stays consistent; the Shorts device card
+    // below reads the count when available.
+    final shortsAsync = ref.watch(shortsProvider);
     final pinnedIndexMap = <String, int>{
       for (var i = 0; i < pinnedIds.length; i++) pinnedIds[i]: i,
     };
@@ -1424,6 +1429,23 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
             icon: Icons.arrow_circle_down_outlined,
             iconColor: theme.colorScheme.onSecondaryContainer,
             onTap: _openDownloadedSongsPage,
+          ),
+        );
+      }
+
+      if (queryLower.isEmpty ||
+          strings.shortsTitle.toLowerCase().contains(queryLower)) {
+        final shortsCount = shortsAsync.asData?.value.length;
+        deviceCards.add(
+          _LibrarySquareCardData(
+            title: strings.shortsTitle,
+            subtitle: shortsCount == null
+                ? strings.shortsSubtitle
+                : '${strings.shortsSubtitle} • $shortsCount',
+            cardColor: theme.colorScheme.primaryContainer,
+            icon: Icons.movie_filter_rounded,
+            iconColor: theme.colorScheme.onPrimaryContainer,
+            onTap: () => context.push(AppRoutes.shorts),
           ),
         );
       }

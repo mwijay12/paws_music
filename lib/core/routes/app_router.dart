@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import '../../core/services/youtube/youtube_innertube_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/user_friendly_error.dart';
 import '../../providers/online_music_provider.dart';
+import '../../providers/lyrics_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/update_provider.dart';
 import '../../repositories/settings_repository.dart';
@@ -38,6 +40,7 @@ import '../../screens/queue/queue_screen.dart';
 import '../../screens/radio/radio_screen.dart';
 import '../../screens/search/search_screen.dart';
 import '../../screens/settings/settings_screen.dart';
+import '../../screens/shorts/shorts_screen.dart';
 import '../../screens/song_details/song_details_screen.dart';
 import '../../screens/splash/splash_screen.dart';
 import '../../screens/statistics/listening_recap_screen.dart';
@@ -243,6 +246,14 @@ class AppRouter {
         ),
       ),
       GoRoute(
+        path: AppRoutes.shorts,
+        pageBuilder: (context, state) => buildSlideFadePage(
+          context: context,
+          state: state,
+          child: const ShortsScreen(),
+        ),
+      ),
+      GoRoute(
         path: AppRoutes.album,
         pageBuilder: (context, state) {
           final albumName = state.uri.queryParameters['albumName'] ?? '';
@@ -381,6 +392,7 @@ class _AppShellState extends ConsumerState<AppShell>
     with WidgetsBindingObserver {
   bool _updateDialogOpen = false;
   String? _lastShownPlaybackError;
+  String? _lastPrefetchedLyricsSongId;
 
   bool _isOnPlayerRoute(BuildContext context) {
     final router = GoRouter.maybeOf(context);
@@ -443,6 +455,22 @@ class _AppShellState extends ConsumerState<AppShell>
 
     ref.listen<AsyncValue<PlayerStateModel>>(playerStateStreamProvider,
         (prev, next) {
+      // Warm the on-disk lyrics cache for the newly playing song so
+      // the lyrics tab renders instantly when opened. The repository
+      // dedupes in-flight fetches, caches misses briefly, and never
+      // touches the network under FLUTTER_TEST.
+      final playingSong = next.asData?.value.currentSong;
+      if (playingSong != null &&
+          playingSong.id != _lastPrefetchedLyricsSongId) {
+        _lastPrefetchedLyricsSongId = playingSong.id;
+        unawaited(
+          ref
+              .read(lyricsRepositoryProvider)
+              .getLyricsForSong(playingSong)
+              .catchError((_) => null),
+        );
+      }
+
       final nextErr = next.asData?.value.lastError?.trim();
       if (nextErr == null || nextErr.isEmpty) {
         _lastShownPlaybackError = null;

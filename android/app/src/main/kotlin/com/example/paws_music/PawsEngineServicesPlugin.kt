@@ -302,6 +302,12 @@ class PawsEngineServicesPlugin : FlutterPlugin, ActivityAware {
                         mainHandler = mainHandler,
                         result = result
                     )
+                    "scanDeviceVideos" -> scanDeviceVideos(
+                        appContext = appContext,
+                        executor = mediaScanExecutor,
+                        mainHandler = mainHandler,
+                        result = result
+                    )
                     "readContentHeader" -> {
                         val uri = call.argument<String>("uri")
                         val maxBytes = call.argument<Int>("maxBytes") ?: 524288
@@ -353,6 +359,121 @@ class PawsEngineServicesPlugin : FlutterPlugin, ActivityAware {
                 appContext,
                 Manifest.permission.READ_EXTERNAL_STORAGE
             ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun hasVideoReadPermission(appContext: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.READ_MEDIA_VIDEO
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    /**
+     * Portrait (vertical) videos for the Library Shorts feed, newest
+     * first. Mirrors [scanDeviceAudio]: runs on the scan executor and
+     * reports back on the main handler.
+     */
+    private fun scanDeviceVideos(
+        appContext: Context,
+        executor: ExecutorService,
+        mainHandler: Handler,
+        result: MethodChannel.Result
+    ) {
+        if (!hasVideoReadPermission(appContext)) {
+            result.error("PERMISSION_DENIED", "READ_MEDIA_VIDEO permission is required", null)
+            return
+        }
+
+        if (executor.isShutdown) {
+            result.error("SCAN_ERROR", "Media scanner executor unavailable", null)
+            return
+        }
+
+        try {
+            executor.execute {
+                try {
+                    val videos = ArrayList<Map<String, Any?>>()
+                    val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    @Suppress("DEPRECATION")
+                    val projection = arrayOf(
+                        MediaStore.Video.Media._ID,
+                        MediaStore.Video.Media.TITLE,
+                        MediaStore.Video.Media.DATA,
+                        MediaStore.Video.Media.WIDTH,
+                        MediaStore.Video.Media.HEIGHT,
+                        MediaStore.Video.Media.DURATION,
+                        MediaStore.Video.Media.SIZE,
+                        MediaStore.Video.Media.DATE_ADDED,
+                        MediaStore.Video.Media.DISPLAY_NAME,
+                        MediaStore.Video.Media.MIME_TYPE
+                    )
+                    val selection =
+                        "${MediaStore.Video.Media.WIDTH} < ${MediaStore.Video.Media.HEIGHT} " +
+                            "AND ${MediaStore.Video.Media.DURATION} > 0"
+                    val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} DESC"
+
+                    appContext.contentResolver.query(
+                        collection,
+                        projection,
+                        selection,
+                        null,
+                        sortOrder
+                    )?.use { cursor ->
+                        val idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID)
+                        if (idCol < 0) return@use
+                        val titleCol = cursor.getColumnIndex(MediaStore.Video.Media.TITLE)
+                        @Suppress("DEPRECATION")
+                        val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                        val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+                        val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                        val durationCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+                        val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
+                        val dateAddedCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
+                        val displayNameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                        val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
+
+                        while (cursor.moveToNext()) {
+                            if (cursor.isNull(idCol)) continue
+                            val id = cursor.getLong(idCol)
+                            videos.add(
+                                mapOf(
+                                    "id" to id,
+                                    "contentUri" to ContentUris.withAppendedId(collection, id).toString(),
+                                    "path" to (safeGetString(cursor, dataCol) ?: ""),
+                                    "title" to safeGetString(cursor, titleCol),
+                                    "displayName" to safeGetString(cursor, displayNameCol),
+                                    "width" to safeGetInt(cursor, widthCol),
+                                    "height" to safeGetInt(cursor, heightCol),
+                                    "durationMs" to safeGetLong(cursor, durationCol),
+                                    "sizeBytes" to safeGetLong(cursor, sizeCol),
+                                    "dateAdded" to safeGetLong(cursor, dateAddedCol),
+                                    "mimeType" to safeGetString(cursor, mimeCol)
+                                )
+                            )
+                        }
+                    }
+
+                    mainHandler.post { result.success(videos) }
+                } catch (e: Exception) {
+                    mainHandler.post {
+                        result.error(
+                            "SCAN_ERROR",
+                            e.message ?: "Failed to scan MediaStore videos",
+                            null
+                        )
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            result.error("SCAN_ERROR", "Media scanner executor unavailable", null)
         }
     }
 

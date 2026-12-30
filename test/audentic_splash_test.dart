@@ -44,7 +44,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Audentic'), findsOneWidget);
+    expect(find.text('Audenic Music'), findsOneWidget);
     expect(find.text('Your Music, Local & Online'), findsOneWidget);
     expect(find.byType(Image), findsWidgets);
 
@@ -64,7 +64,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 60));
 
-    await tester.tap(find.text('Audentic'));
+    await tester.tap(find.text('Audenic Music'));
     await tester.pumpAndSettle();
 
     expect(find.text('HOME_ARRIVED'), findsOneWidget);

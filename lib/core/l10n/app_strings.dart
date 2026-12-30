@@ -299,6 +299,15 @@ class AppStrings {
   final String settingsJamSubIdle;
   final String settingsJamSubActive;
   final String settingsGlassPageTitle;
+  final String shortsTitle;
+  final String shortsSubtitle;
+  final String shortsEmptyTitle;
+  final String shortsEmptySub;
+  final String shortsLoadError;
+  final String madeByLabel;
+  final String developerPhoneLabel;
+  final String developerWebsiteLabel;
+  final String copiedToClipboard;
   final String settingsStoragePageTitle;
   final String switchChannel;
   final String channelsAvailableCount;
@@ -505,7 +514,7 @@ class AppStrings {
 
   const AppStrings.en()
       : language = AppLanguage.en,
-        appTitle = 'Audentic',
+        appTitle = 'Audenic Music',
         navHome = 'Home',
         navExplore = 'Explore',
         navLibrary = 'Library',
@@ -807,6 +816,16 @@ class AppStrings {
         settingsJamSubIdle = 'Sync live playback with friends via a room code',
         settingsJamSubActive = '{code} · {count} listeners',
         settingsGlassPageTitle = 'Glass & Appearance',
+        shortsTitle = 'Shorts',
+        shortsSubtitle = 'Vertical videos on this phone',
+        shortsEmptyTitle = 'No vertical videos found',
+        shortsEmptySub =
+            'Downloaded portrait videos on this phone appear here. Add videos, then pull to refresh.',
+        shortsLoadError = 'Could not load videos',
+        madeByLabel = 'Made by',
+        developerPhoneLabel = 'Contact',
+        developerWebsiteLabel = 'Website',
+        copiedToClipboard = 'Copied to clipboard',
         settingsStoragePageTitle = 'Downloads & Storage',
         switchChannel = 'Switch Channel',
         channelsAvailableCount = '{count} channels available',
@@ -1020,7 +1039,7 @@ class AppStrings {
 
   const AppStrings.vi()
       : language = AppLanguage.vi,
-        appTitle = 'Audentic',
+        appTitle = 'Audenic Music',
         navHome = 'Trang chủ',
         navExplore = 'Khám phá',
         navLibrary = 'Thư viện',
@@ -1321,6 +1340,16 @@ class AppStrings {
         settingsJamSubIdle = 'Đồng bộ phát nhạc trực tiếp với bạn bè qua mã phòng',
         settingsJamSubActive = '{code} · {count} người nghe',
         settingsGlassPageTitle = 'Kính & Giao diện',
+        shortsTitle = 'Shorts',
+        shortsSubtitle = 'Video dọc trên điện thoại',
+        shortsEmptyTitle = 'Không tìm thấy video dọc nào',
+        shortsEmptySub =
+            'Các video dọc đã tải trên điện thoại sẽ xuất hiện tại đây. Thêm video rồi kéo xuống để làm mới.',
+        shortsLoadError = 'Không tải được video',
+        madeByLabel = 'Được tạo bởi',
+        developerPhoneLabel = 'Liên hệ',
+        developerWebsiteLabel = 'Trang web',
+        copiedToClipboard = 'Đã sao chép vào clipboard',
         settingsStoragePageTitle = 'Tải xuống & Bộ nhớ',
         switchChannel = 'Đổi kênh',
         channelsAvailableCount = '{count} kênh khả dụng',

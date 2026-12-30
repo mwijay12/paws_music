@@ -39,6 +39,7 @@ dependencies:
   file_picker: ^12.2.0
   permission_handler: ^13.0.2
   share_plus: ^13.3.0
+  url_launcher: ^6.3.2
   just_audio: ^0.10.6
   audio_session: ^0.2.4
   rxdart: ^0.28.0

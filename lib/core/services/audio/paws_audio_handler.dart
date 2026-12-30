@@ -134,7 +134,7 @@ class PawsMediaSessionService {
           androidNotificationChannelId: notificationChannelId,
           androidNotificationChannelName: notificationChannelName,
           androidNotificationChannelDescription: notificationChannelDescription,
-          androidNotificationIcon: 'drawable/ic_stat_pawse',
+          androidNotificationIcon: 'drawable/ic_stat_audentic',
           notificationColor: notificationAccentColor,
           androidNotificationOngoing: false,
           androidStopForegroundOnPause: true,
@@ -337,7 +337,7 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
               : null);
 
     if (!_enableNotification) {
-      return MediaItem(id: song.id, title: 'Audentic', duration: resolvedDuration);
+      return MediaItem(id: song.id, title: 'Audenic Music', duration: resolvedDuration);
     }
 
     final cleanArtist = song.artist.trim().isNotEmpty
@@ -347,7 +347,7 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
     return MediaItem(
       id: song.id,
-      title: song.title.trim().isNotEmpty ? song.title.trim() : 'Audentic',
+      title: song.title.trim().isNotEmpty ? song.title.trim() : 'Audenic Music',
       artist: cleanArtist,
       album: cleanAlbum,
       duration: resolvedDuration,

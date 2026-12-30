@@ -2091,10 +2091,13 @@ class _FrostedPillContainer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = borderRadius ?? BorderRadius.circular(21);
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+    // RepaintBoundary + modest sigma: this bar floats over scrolling
+    // content, so the blur must stay cheap on every scroll frame.
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
         child: Container(
           height: height,
           padding: padding,
@@ -2107,6 +2110,7 @@ class _FrostedPillContainer extends StatelessWidget {
             ),
           ),
           child: child,
+        ),
         ),
       ),
     );
@@ -2138,9 +2142,10 @@ class _FrostedCircleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final button = ClipOval(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+    final button = RepaintBoundary(
+      child: ClipOval(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
         child: Material(
           color: fillColor ?? Colors.black.withValues(alpha: 0.36),
           shape: CircleBorder(
@@ -2165,6 +2170,7 @@ class _FrostedCircleButton extends StatelessWidget {
               ),
             ),
           ),
+        ),
         ),
       ),
     );

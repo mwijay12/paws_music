@@ -104,22 +104,11 @@ class _PlayerLyricsTabState extends ConsumerState<PlayerLyricsTab> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (bounds) {
-            return const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: [0.0, 0.10, 0.86, 1.0],
-              colors: [
-                Colors.transparent,
-                Colors.white,
-                Colors.white,
-                Colors.transparent,
-              ],
-            ).createShader(bounds);
-          },
-          child: lyricsAsync.when(
+        // No ShaderMask here: a dstIn mask over the whole scrolling
+        // lyrics list repaints its shader every scroll frame (visible
+        // jank on high-refresh phones). The two static gradient
+        // overlays below give the same edge fade at memcpy cost.
+        lyricsAsync.when(
             loading: () => _buildLoadingSkeleton(context),
             error: (e, _) => _buildEmptyOrError(
               context,
@@ -182,6 +171,50 @@ class _PlayerLyricsTabState extends ConsumerState<PlayerLyricsTab> {
                 },
               );
             },
+          ),
+        // Static edge-fade overlays (replace the old ShaderMask).
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 92,
+          child: RepaintBoundary(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.55),
+                      Colors.black.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: 124,
+          child: RepaintBoundary(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.62),
+                      Colors.black.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
 

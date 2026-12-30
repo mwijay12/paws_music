@@ -218,7 +218,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text(strings.recapStorySummaryTitle), findsOneWidget);
-        expect(find.text('Audentic'), findsOneWidget);
+        expect(find.text('Audenic Music'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('recap_share_button')),
           findsOneWidget,
