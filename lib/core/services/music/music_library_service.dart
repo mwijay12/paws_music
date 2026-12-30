@@ -210,13 +210,23 @@ class MusicLibraryService {
           );
         }
         if (rawTracks != null && rawTracks.isNotEmpty) {
-          final songs = await _mapNativeMediaStoreTracks(rawTracks);
+          var songs = await _mapNativeMediaStoreTracks(rawTracks);
           if (isCancelled?.call() == true) {
             return const LibraryScanReport(
               songs: <Song>[],
               scanCompleted: false,
             );
           }
+          // Supplemental SnapTube folder scan: downloads saved by
+          // SnapTube (including sidecar .lrc lyrics) that MediaStore
+          // has not indexed yet still join the library.
+          songs = [
+            ...songs,
+            ...await _scanSnapTubeFolderSongs(
+              existingPaths: {for (final s in songs) s.filePath},
+              isCancelled: isCancelled,
+            ),
+          ];
           if (songs.isNotEmpty) {
             await _songRepository.upsertSongs(songs);
             MissingSongCleanupReport? cleanupReport;
@@ -269,7 +279,7 @@ class MusicLibraryService {
       );
     }
 
-    final songs = await _mapNativeMediaStoreTracks(tracks);
+    var songs = await _mapNativeMediaStoreTracks(tracks);
     if (isCancelled?.call() == true) {
       return const LibraryScanReport(
         songs: <Song>[],
@@ -277,6 +287,13 @@ class MusicLibraryService {
       );
     }
 
+    songs = [
+      ...songs,
+      ...await _scanSnapTubeFolderSongs(
+        existingPaths: {for (final s in songs) s.filePath},
+        isCancelled: isCancelled,
+      ),
+    ];
     if (songs.isNotEmpty) {
       await _songRepository.upsertSongs(songs);
     }
@@ -523,6 +540,157 @@ class MusicLibraryService {
       );
     } catch (_) {
       return null;
+    }
+  }
+
+  static const List<String> _snapTubeCandidateRoots = [
+    '/storage/emulated/0/SnapTube',
+    '/storage/emulated/0/snaptube',
+    '/storage/emulated/0/Download',
+    '/storage/emulated/0/Music',
+    '/storage/emulated/0/Android/media/com.snaptube.premium',
+    '/storage/emulated/0/Android/media/com.snaptube',
+  ];
+
+  /// Supplemental scan of SnapTube download folders
+  /// (e.g. `SnapTube/Download/SnapTube Audio/...` or
+  /// `Download/SnapTube Audio/...`). MediaStore usually indexes
+  /// these files, but downloads that are not indexed yet (or sit
+  /// outside MediaStore paths) are picked up here directly - which
+  /// also makes same-folder sidecar `.lrc` lyrics discoverable,
+  /// because [LyricsRepository] resolves `.lrc` files next to the
+  /// audio file. Best-effort only: unreadable roots are skipped,
+  /// results are capped (newest first) so probing stays bounded,
+  /// and nothing runs under FLUTTER_TEST.
+  Future<List<Song>> _scanSnapTubeFolderSongs({
+    required Set<String> existingPaths,
+    bool Function()? isCancelled,
+  }) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return const <Song>[];
+    }
+    final seenPaths = <String>{...existingPaths};
+    final collected = <File>[];
+    for (final root in _snapTubeCandidateRoots) {
+      if (isCancelled?.call() == true) return const <Song>[];
+      try {
+        final dir = Directory(root);
+        if (await dir.exists()) {
+          await _collectSnapTubeAudio(dir, 0, seenPaths, collected);
+        }
+      } catch (_) {
+        // Scoped-storage denied this root: skip silently.
+      }
+    }
+    if (collected.isEmpty) return const <Song>[];
+
+    final withStats = <(File, DateTime)>[];
+    for (final file in collected) {
+      try {
+        withStats.add((file, await file.lastModified()));
+      } catch (_) {
+        withStats.add((file, DateTime.fromMillisecondsSinceEpoch(0)));
+      }
+    }
+    withStats.sort((a, b) => b.$2.compareTo(a.$2));
+    final files = withStats.take(400).map((entry) => entry.$1).toList();
+
+    final songs = <Song>[];
+    for (final file in files) {
+      if (isCancelled?.call() == true) break;
+      final path = file.path;
+      final extension = p.extension(path).replaceFirst('.', '').toLowerCase();
+      if (!supportedFormats.contains(extension)) continue;
+      final fileName = p.basename(path);
+      final baseName = p.basenameWithoutExtension(fileName);
+      final meta = await _extractImportMetadata(path);
+      final rawTitle = _trimOrEmpty(meta?['title'] as String?);
+      final rawArtist = _trimOrEmpty(meta?['artist'] as String?);
+      final rawAlbum = _trimOrEmpty(meta?['album'] as String?);
+      final rawAlbumArtist = _trimOrEmpty(meta?['albumArtist'] as String?);
+      final rawGenre = _trimOrEmpty(meta?['genre'] as String?);
+      final artist =
+          (rawArtist.isEmpty || rawArtist == '<unknown>')
+              ? 'Unknown Artist'
+              : rawArtist;
+      var size = 0;
+      DateTime dateAdded = DateTime.now();
+      try {
+        size = await file.length();
+        dateAdded = await file.lastModified();
+      } catch (_) {
+        // Keep defaults: size 0 / now.
+      }
+      songs.add(
+        Song(
+          id: _songIdFromPath(path),
+          title: rawTitle.isNotEmpty
+              ? rawTitle
+              : (baseName.isEmpty ? 'Untitled Track' : baseName),
+          artist: artist,
+          album: (rawAlbum.isEmpty || rawAlbum == '<unknown>')
+              ? 'Unknown Album'
+              : rawAlbum,
+          albumArtist:
+              (rawAlbumArtist.isEmpty || rawAlbumArtist == '<unknown>')
+                  ? artist
+                  : rawAlbumArtist,
+          genre: (rawGenre.isEmpty || rawGenre == '<unknown>')
+              ? 'Unknown Genre'
+              : rawGenre,
+          year: (meta?['year'] as num?)?.toInt() ?? 0,
+          trackNumber: (meta?['track'] as num?)?.toInt() ?? 0,
+          discNumber: 0,
+          duration: (meta?['duration'] as num?)?.toInt() ?? 0,
+          filePath: path,
+          fileName: fileName,
+          format: extension.toUpperCase(),
+          bitrate: _normalizeBitrateKbps(
+            (meta?['bitrate'] as num?)?.toInt() ?? 0,
+          ),
+          sampleRate: 0,
+          fileSize: size,
+          artworkPath: null,
+          dateAdded: dateAdded,
+          lastPlayed: null,
+          playCount: 0,
+          isFavorite: false,
+        ),
+      );
+    }
+    return songs;
+  }
+
+  Future<void> _collectSnapTubeAudio(
+    Directory dir,
+    int depth,
+    Set<String> seenPaths,
+    List<File> out,
+  ) async {
+    if (depth > 3) return;
+    final inSnapTree = dir.path.toLowerCase().contains('snap');
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is Directory) {
+          final name = p.basename(entity.path).toLowerCase();
+          if (name.startsWith('.')) continue;
+          // From shared roots (Download/Music) only descend into
+          // SnapTube-named folders; inside a SnapTube tree every
+          // subfolder (Download/Audio/...) is fair game.
+          if (!inSnapTree && !name.contains('snap')) continue;
+          await _collectSnapTubeAudio(entity, depth + 1, seenPaths, out);
+        } else if (entity is File) {
+          if (!inSnapTree) continue;
+          final ext =
+              p.extension(entity.path).replaceFirst('.', '').toLowerCase();
+          if (supportedFormats.contains(ext) &&
+              seenPaths.add(entity.path)) {
+            out.add(entity);
+          }
+        }
+      }
+    } catch (_) {
+      // Scoped-storage denied listing: folder scan is best-effort.
     }
   }
 

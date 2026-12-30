@@ -92,7 +92,13 @@ class _ShortsScreenState extends ConsumerState<ShortsScreen>
     final controller = _createController(_items[index]);
     _controllers[index] = controller;
     try {
-      await controller.initialize();
+      // Bound initialization: some downloaded videos (unusual
+      // codecs/containers) can hang initialize() forever, which
+      // previously left the feed on a bare spinner indefinitely.
+      // A timeout lands in the failed state instead (tap to retry).
+      await controller
+          .initialize()
+          .timeout(const Duration(seconds: 12));
       await controller.setLooping(true);
       await controller.setVolume(_muted ? 0 : 1);
       if (!mounted) return;
@@ -134,6 +140,13 @@ class _ShortsScreenState extends ConsumerState<ShortsScreen>
   }
 
   void _togglePlay(int index) {
+    // Tapping a failed video retries initialization instead of
+    // doing nothing on the error tile.
+    if (_failedIndexes.contains(index)) {
+      setState(() => _failedIndexes.remove(index));
+      unawaited(_ensureController(index));
+      return;
+    }
     final controller = _controllers[index];
     if (controller == null || !controller.value.isInitialized) return;
     if (controller.value.isPlaying) {
@@ -352,7 +365,24 @@ class _ShortsScreenState extends ConsumerState<ShortsScreen>
             ),
           )
         else
-          const Center(child: CircularProgressIndicator()),
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.videocam_outlined,
+                  size: 48,
+                  color: Colors.white38,
+                ),
+                const SizedBox(height: 14),
+                const SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: CircularProgressIndicator(strokeWidth: 3),
+                ),
+              ],
+            ),
+          ),
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => _togglePlay(index),

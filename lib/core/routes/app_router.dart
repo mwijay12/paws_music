@@ -393,6 +393,47 @@ class _AppShellState extends ConsumerState<AppShell>
   bool _updateDialogOpen = false;
   String? _lastShownPlaybackError;
   String? _lastPrefetchedLyricsSongId;
+  DateTime? _lastExitBackAt;
+
+  static const Set<String> _topLevelLocations = {
+    AppRoutes.home,
+    AppRoutes.explore,
+    AppRoutes.radio,
+    AppRoutes.library,
+    AppRoutes.search,
+  };
+
+  /// Double-back-to-exit guard for top-level tabs: the first back
+  /// press at a tab root arms a confirmation snackbar ("Press back
+  /// again to exit"); a second press within 2 seconds exits the
+  /// app. Non-top-level routes keep normal pop behaviour.
+  Widget _withDoubleBackExitGuard({
+    required Widget child,
+    required bool isTopLevel,
+    required AppStrings strings,
+  }) {
+    return PopScope(
+      canPop: !isTopLevel,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop || !isTopLevel || !mounted) return;
+        final now = DateTime.now();
+        final last = _lastExitBackAt;
+        if (last != null &&
+            now.difference(last) <= const Duration(seconds: 2)) {
+          unawaited(SystemNavigator.pop());
+          return;
+        }
+        _lastExitBackAt = now;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(strings.pressBackAgainToExit),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      },
+      child: child,
+    );
+  }
 
   bool _isOnPlayerRoute(BuildContext context) {
     final router = GoRouter.maybeOf(context);
@@ -447,6 +488,18 @@ class _AppShellState extends ConsumerState<AppShell>
   Widget build(BuildContext context) {
     final location = GoRouterState.of(context).matchedLocation;
     final strings = ref.watch(appStringsProvider);
+    return _withDoubleBackExitGuard(
+      isTopLevel: _topLevelLocations.contains(location),
+      strings: strings,
+      child: _buildShell(context, location: location, strings: strings),
+    );
+  }
+
+  Widget _buildShell(
+    BuildContext context, {
+    required String location,
+    required AppStrings strings,
+  }) {
     final ytmAuthExpired = ref.watch(ytmAuthExpiredProvider);
     final appearance = ref.watch(
       appearanceSettingsProvider.select((s) => s.asData?.value),

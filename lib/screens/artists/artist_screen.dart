@@ -15,6 +15,50 @@ import '../../providers/settings_provider.dart';
 import '../../widgets/artwork_image.dart';
 import '../../widgets/song_list_tile.dart';
 
+/// Per-artist fallback avatar: a violet-to-cyan gradient disc with
+/// the artist's initials. Shown only when no real artwork exists,
+/// so every artist still gets a distinct identity instead of the
+/// same common placeholder icon.
+class _ArtistInitialsAvatar extends StatelessWidget {
+  const _ArtistInitialsAvatar({required this.name, required this.size});
+
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final initials = parts.isEmpty
+        ? '?'
+        : parts.take(2).map((w) => w[0].toUpperCase()).join();
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF7C5CFF), Color(0xFF00C2D1)],
+        ),
+      ),
+      child: Text(
+        initials,
+        style: TextStyle(
+          fontSize: size * 0.36,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
+}
+
 class ArtistScreen extends ConsumerWidget {
   const ArtistScreen({
     super.key,
@@ -100,19 +144,8 @@ class ArtistScreen extends ConsumerWidget {
                         artworkPath: info.artworkPath,
                         size: 128,
                         borderRadius: BorderRadius.circular(64),
-                        placeholder: Container(
-                          width: 128,
-                          height: 128,
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primaryContainer,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            Icons.person_rounded,
-                            size: 64,
-                            color: theme.colorScheme.onPrimaryContainer,
-                          ),
-                        ),
+                        placeholder:
+                            _ArtistInitialsAvatar(name: info.name, size: 128),
                       ),
                       const SizedBox(height: 16),
 

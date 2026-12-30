@@ -167,14 +167,29 @@ class ArtistRepository {
       );
     }
 
-    final firstWithArtwork = allSongs
-        .where((s) => s.artworkPath != null && s.artworkPath!.isNotEmpty)
-        .firstOrNull;
+    // Best-artwork logic: the artwork shared by the most songs wins
+    // (first-seen wins ties) instead of whichever file happens to
+    // sort first by title.
+    final artworkCounts = <String, int>{};
+    for (final song in allSongs) {
+      final artwork = song.artworkPath;
+      if (artwork != null && artwork.isNotEmpty) {
+        artworkCounts[artwork] = (artworkCounts[artwork] ?? 0) + 1;
+      }
+    }
+    String? bestArtwork;
+    var bestCount = 0;
+    for (final entry in artworkCounts.entries) {
+      if (entry.value > bestCount) {
+        bestCount = entry.value;
+        bestArtwork = entry.key;
+      }
+    }
     final info = ArtistInfo(
       name: normalizedName,
       songCount: allSongs.length,
       albumCount: albums.length,
-      artworkPath: firstWithArtwork?.artworkPath ?? allSongs.first.artworkPath,
+      artworkPath: bestArtwork ?? allSongs.first.artworkPath,
     );
 
     return ArtistDetails(

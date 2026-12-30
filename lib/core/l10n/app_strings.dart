@@ -182,6 +182,7 @@ class AppStrings {
   final String offlineBanner;
   final String ytmLibrarySyncError;
   final String back;
+  final String pressBackAgainToExit;
   final String save;
   final String delete;
   final String edit;
@@ -698,6 +699,7 @@ class AppStrings {
         offlineBanner = 'You are offline. Showing saved music.',
         ytmLibrarySyncError = 'Could not sync your YouTube Music library.',
         back = 'Back',
+        pressBackAgainToExit = 'Press back again to exit',
         save = 'Save',
         delete = 'Delete',
         edit = 'Edit',
@@ -1223,6 +1225,7 @@ class AppStrings {
         offlineBanner = 'Bạn đang ngoại tuyến. Đang hiển thị nhạc đã lưu.',
         ytmLibrarySyncError = 'Không thể đồng bộ thư viện YouTube Music.',
         back = 'Quay lại',
+        pressBackAgainToExit = 'Nhấn quay lại lần nữa để thoát',
         save = 'Lưu',
         delete = 'Xóa',
         edit = 'Chỉnh sửa',
