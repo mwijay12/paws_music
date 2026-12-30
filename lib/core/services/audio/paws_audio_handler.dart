@@ -4,7 +4,6 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:just_audio/just_audio.dart' show ProcessingState;
 
 import '../../../models/song.dart';
@@ -765,6 +764,25 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     String parentMediaId, [
     Map<String, dynamic>? options,
   ]) async {
+    try {
+      return await _getChildrenGuarded(parentMediaId, options);
+    } catch (error, stackTrace) {
+      unawaited(
+        AppLogger.e(
+          'getChildren failed',
+          tag: 'PawsAudioHandler',
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+      return const <MediaItem>[];
+    }
+  }
+
+  Future<List<MediaItem>> _getChildrenGuarded(
+    String parentMediaId,
+    Map<String, dynamic>? options,
+  ) async {
     final delegate = _browseDelegate;
     if (parentMediaId == AudioService.recentRootId) {
       if (delegate == null) return const <MediaItem>[];
@@ -831,6 +849,24 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     String mediaId, [
     Map<String, dynamic>? extras,
   ]) async {
+    try {
+      await _playFromMediaIdGuarded(mediaId, extras);
+    } catch (error, stackTrace) {
+      unawaited(
+        AppLogger.e(
+          'playFromMediaId failed',
+          tag: 'PawsAudioHandler',
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+    }
+  }
+
+  Future<void> _playFromMediaIdGuarded(
+    String mediaId,
+    Map<String, dynamic>? extras,
+  ) async {
     final delegate = _browseDelegate;
     if (delegate == null) return;
 
@@ -882,6 +918,25 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     String query, [
     Map<String, dynamic>? extras,
   ]) async {
+    try {
+      return await _searchGuarded(query, extras);
+    } catch (error, stackTrace) {
+      unawaited(
+        AppLogger.e(
+          'search failed',
+          tag: 'PawsAudioHandler',
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+      return const <MediaItem>[];
+    }
+  }
+
+  Future<List<MediaItem>> _searchGuarded(
+    String query,
+    Map<String, dynamic>? extras,
+  ) async {
     final delegate = _browseDelegate;
     if (delegate == null) return const <MediaItem>[];
     final trimmed = query.trim();
@@ -898,6 +953,24 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     String query, [
     Map<String, dynamic>? extras,
   ]) async {
+    try {
+      await _playFromSearchGuarded(query, extras);
+    } catch (error, stackTrace) {
+      unawaited(
+        AppLogger.e(
+          'playFromSearch failed',
+          tag: 'PawsAudioHandler',
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+    }
+  }
+
+  Future<void> _playFromSearchGuarded(
+    String query,
+    Map<String, dynamic>? extras,
+  ) async {
     final delegate = _browseDelegate;
     if (delegate == null) return;
     final trimmed = query.trim();
@@ -917,38 +990,51 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   // ==================== External MediaSession Commands ====================
 
+  Future<void> _guardCommand(
+    String operation,
+    Future<void> Function() action,
+  ) async {
+    try {
+      await action();
+    } catch (error, stackTrace) {
+      unawaited(
+        AppLogger.e(
+          '$operation failed',
+          tag: 'PawsAudioHandler',
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+    }
+  }
+
   @override
-  Future<void> play() async {
+  Future<void> play() => _guardCommand('play', () async {
     if (_playerService.currentState.currentSong == null) return;
     await _playerService.play();
-  }
+  });
 
   @override
-  Future<void> pause() async {
-    await _playerService.pause();
-  }
+  Future<void> pause() => _guardCommand('pause', _playerService.pause);
 
   @override
-  Future<void> stop() async {
+  Future<void> stop() => _guardCommand('stop', () async {
     clearLiveLyricLine();
     await _playerService.stop();
     // Ensure MediaSession transitions explicitly to idle so AudioService cancels
     // notification & foreground mode without disposing just_audio's AudioPlayer.
     _emitHiddenIdleState();
-  }
+  });
 
   @override
-  Future<void> skipToNext() async {
-    await _playerService.next();
-  }
+  Future<void> skipToNext() => _guardCommand('skipToNext', _playerService.next);
 
   @override
-  Future<void> skipToPrevious() async {
-    await _playerService.previous();
-  }
+  Future<void> skipToPrevious() =>
+      _guardCommand('skipToPrevious', _playerService.previous);
 
   @override
-  Future<void> seek(Duration position) async {
+  Future<void> seek(Duration position) => _guardCommand('seek', () async {
     final dur = _playerService.currentState.duration;
     var clamped = position < Duration.zero ? Duration.zero : position;
     if (dur > Duration.zero && clamped > dur) {
@@ -961,7 +1047,7 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         force: true,
       );
     }
-  }
+  });
 
   @override
   Future<void> fastForward() => _seekByOffset(fastForwardInterval);
@@ -976,34 +1062,37 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   @override
-  Future<void> skipToQueueItem(int index) async {
-    final realIndex = _queueWindowOffset + index;
-    if (realIndex < 0 ||
-        realIndex >= _playerService.currentState.queue.length) {
-      return;
-    }
-    await _playerService.playIndex(realIndex);
-  }
+  Future<void> skipToQueueItem(int index) =>
+      _guardCommand('skipToQueueItem', () async {
+        final realIndex = _queueWindowOffset + index;
+        if (realIndex < 0 ||
+            realIndex >= _playerService.currentState.queue.length) {
+          return;
+        }
+        await _playerService.playIndex(realIndex);
+      });
 
   @override
-  Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
-    await _playerService.setRepeatMode(_toPlayerRepeatMode(repeatMode));
-  }
+  Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) =>
+      _guardCommand(
+        'setRepeatMode',
+        () => _playerService.setRepeatMode(_toPlayerRepeatMode(repeatMode)),
+      );
 
   @override
-  Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
-    final wantShuffle = shuffleMode != AudioServiceShuffleMode.none;
-    final isShuffling =
-        _playerService.currentState.shuffleMode == ShuffleMode.on;
-    if (wantShuffle != isShuffling) {
-      await _playerService.toggleShuffle();
-    }
-  }
+  Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) =>
+      _guardCommand('setShuffleMode', () async {
+        final wantShuffle = shuffleMode != AudioServiceShuffleMode.none;
+        final isShuffling =
+            _playerService.currentState.shuffleMode == ShuffleMode.on;
+        if (wantShuffle != isShuffling) {
+          await _playerService.toggleShuffle();
+        }
+      });
 
   @override
-  Future<void> setSpeed(double speed) async {
-    await _playerService.setSpeed(speed);
-  }
+  Future<void> setSpeed(double speed) =>
+      _guardCommand('setSpeed', () => _playerService.setSpeed(speed));
 
   @override
   Future<void> click([MediaButton button = MediaButton.media]) async {

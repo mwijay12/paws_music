@@ -1752,7 +1752,6 @@ class AudioPlayerService {
     if (s.isPlaying || s.isTransitioningTrack) {
       _emitState(s.copyWith(isPlaying: false, isTransitioningTrack: false));
     }
-    if (!s.isPlaying && !s.isTransitioningTrack) return;
     if (_saveQueueDebounceTimer != null) {
       await _saveQueueState(immediate: true);
     } else {
@@ -1802,7 +1801,7 @@ class AudioPlayerService {
   }
 
   Future<void> seek(Duration position) async {
-    final dur = _stateController.value.duration;
+    final dur = _player.duration ?? _stateController.value.duration;
     final clamped = position < Duration.zero
         ? Duration.zero
         : (dur > Duration.zero && position > dur ? dur : position);
