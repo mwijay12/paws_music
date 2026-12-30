@@ -79,7 +79,25 @@ jobs:
         run: python3 -m unittest discover -s scripts/ci -p "test_*.py" -v
 
       - name: Run Flutter unit and widget tests with coverage
-        run: flutter test --no-pub --coverage
+        run: |
+          set +e
+          flutter test --no-pub --coverage 2>&1 | tee /tmp/flutter-test.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            # Surface failing test names as annotations + summary tail so
+            # failures are diagnosable from the run UI/API without raw logs.
+            grep -E "\[E\]|Some tests failed" /tmp/flutter-test.log \
+              | while IFS= read -r line; do echo "::error::$line"; done
+            {
+              echo "## Flutter tests failed (exit $rc)"
+              echo '```'
+              grep -E "\[E\]" /tmp/flutter-test.log | tail -20
+              echo '--- tail ---'
+              tail -120 /tmp/flutter-test.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       - name: Enforce Flutter coverage threshold
         run: python3 scripts/ci/check_coverage.py --lcov coverage/lcov.info --threshold 60 --json-out coverage/coverage-summary.json
