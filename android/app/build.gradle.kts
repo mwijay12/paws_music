@@ -114,6 +114,7 @@ android {
         if (hasReleaseSigningConfig) {
             create("release") {
                 storeFile = releaseKeystoreFile
+                storeType = "PKCS12"
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
