@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.content.pm.Signature
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
@@ -32,8 +31,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal object MediaStoreTrackHelper {
     private const val ALBUM_ART_URI_PREFIX = "content://media/external/audio/albumart/"
@@ -97,6 +96,80 @@ internal object MediaStoreTrackHelper {
     }
 }
 
+internal class YtmAuthChannelState<T> {
+    private var pendingLogin: T? = null
+
+    fun hasPendingLogin(): Boolean = pendingLogin != null
+
+    fun startLogin(
+        token: T,
+        onAlreadyInProgress: () -> Unit,
+        launchActivity: () -> Unit,
+        onLaunchFailed: (Exception) -> Unit
+    ) {
+        if (pendingLogin != null) {
+            onAlreadyInProgress()
+            return
+        }
+        pendingLogin = token
+        try {
+            launchActivity()
+        } catch (e: Exception) {
+            pendingLogin = null
+            onLaunchFailed(e)
+        }
+    }
+
+    fun consumePendingLogin(): T? {
+        val pending = pendingLogin
+        pendingLogin = null
+        return pending
+    }
+
+    fun cancelPendingOnDestroy(onCancel: (T) -> Unit) {
+        val pending = pendingLogin ?: return
+        pendingLogin = null
+        try {
+            onCancel(pending)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun clearCookiesSafely(
+        deleteWebStorage: () -> Unit,
+        clearTempWebView: () -> Unit,
+        removeAllCookies: (onRemoved: () -> Unit) -> Unit,
+        flushCookies: () -> Unit,
+        onComplete: (Boolean) -> Unit
+    ) {
+        try {
+            deleteWebStorage()
+        } catch (_: Exception) {
+        }
+        try {
+            clearTempWebView()
+        } catch (_: Exception) {
+        }
+        val completed = AtomicBoolean(false)
+        fun finish(success: Boolean) {
+            if (completed.compareAndSet(false, true)) {
+                onComplete(success)
+            }
+        }
+        try {
+            removeAllCookies {
+                try {
+                    flushCookies()
+                } catch (_: Exception) {
+                }
+                finish(true)
+            }
+        } catch (_: Exception) {
+            finish(false)
+        }
+    }
+}
+
 class MainActivity : AudioServiceActivity() {
     companion object {
         private const val CHANNEL_NAME = "com.example.paws_music/app_updater"
@@ -108,7 +181,7 @@ class MainActivity : AudioServiceActivity() {
         private const val MAX_BT_NAME_LENGTH = 64
     }
 
-    private var pendingYtmLoginResult: MethodChannel.Result? = null
+    private val ytmAuthState = YtmAuthChannelState<MethodChannel.Result>()
     private val mediaScanExecutor = Executors.newSingleThreadExecutor()
     private var audioEffectsManager: AudioEffectsManager? = null
     private var mediaArtworkHelper: MediaArtworkHelper? = null
@@ -157,33 +230,48 @@ class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "startYouTubeLogin" -> {
-                        if (pendingYtmLoginResult != null) {
-                            result.error("LOGIN_IN_PROGRESS", "A YouTube Music login flow is already active", null)
-                            return@setMethodCallHandler
-                        }
-                        pendingYtmLoginResult = result
-                        val intent = Intent(this, YouTubeLoginActivity::class.java)
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(intent, REQUEST_CODE_YTM_LOGIN)
+                        ytmAuthState.startLogin(
+                            token = result,
+                            onAlreadyInProgress = {
+                                result.error(
+                                    "LOGIN_IN_PROGRESS",
+                                    "A YouTube Music login flow is already active",
+                                    null
+                                )
+                            },
+                            launchActivity = {
+                                val intent = Intent(this, YouTubeLoginActivity::class.java)
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(intent, REQUEST_CODE_YTM_LOGIN)
+                            },
+                            onLaunchFailed = { e ->
+                                result.error(
+                                    "LOGIN_LAUNCH_FAILED",
+                                    e.message ?: "Failed to launch YouTube Music login",
+                                    null
+                                )
+                            }
+                        )
                     }
 
                     "clearYouTubeCookies" -> {
-                        try {
-                            WebStorage.getInstance().deleteAllData()
-                        } catch (_: Exception) {
-                        }
-                        try {
-                            val tempWebView = WebView(this)
-                            tempWebView.clearCache(true)
-                            tempWebView.clearHistory()
-                            tempWebView.destroy()
-                        } catch (_: Exception) {
-                        }
-                        val cm = CookieManager.getInstance()
-                        cm.removeAllCookies {
-                            cm.flush()
-                            result.success(true)
-                        }
+                        var cookieManager: CookieManager? = null
+                        ytmAuthState.clearCookiesSafely(
+                            deleteWebStorage = { WebStorage.getInstance().deleteAllData() },
+                            clearTempWebView = {
+                                val tempWebView = WebView(this)
+                                tempWebView.clearCache(true)
+                                tempWebView.clearHistory()
+                                tempWebView.destroy()
+                            },
+                            removeAllCookies = { onRemoved ->
+                                val cm = CookieManager.getInstance()
+                                cookieManager = cm
+                                cm.removeAllCookies { onRemoved() }
+                            },
+                            flushCookies = { cookieManager?.flush() },
+                            onComplete = { cleared -> result.success(cleared) }
+                        )
                     }
 
                     else -> result.notImplemented()
@@ -248,17 +336,6 @@ class MainActivity : AudioServiceActivity() {
 
                     "verifyApkPackage" -> {
                         val apkPath = call.argument<String>("apkPath")
-                        if (apkPath.isNullOrBlank()) {
-                            result.success(
-                                mapOf(
-                                    "isValid" to false,
-                                    "packageNameMatches" to false,
-                                    "signatureCompatible" to false,
-                                    "errorReason" to "Empty APK path"
-                                )
-                            )
-                            return@setMethodCallHandler
-                        }
                         result.success(verifyApkInternal(apkPath))
                     }
 
@@ -311,8 +388,7 @@ class MainActivity : AudioServiceActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_CODE_YTM_LOGIN) {
-            val pending = pendingYtmLoginResult
-            pendingYtmLoginResult = null
+            val pending = ytmAuthState.consumePendingLogin()
             if (pending != null) {
                 if (resultCode == Activity.RESULT_OK && data != null) {
                     val cookie = data.getStringExtra(YouTubeLoginActivity.EXTRA_COOKIE) ?: ""
@@ -339,7 +415,7 @@ class MainActivity : AudioServiceActivity() {
     @Suppress("DEPRECATION")
     private fun getInstalledPackageInfo(includeSignatures: Boolean): PackageInfo {
         val flags = if (includeSignatures) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (ApkSignatureVerifier.useSigningCertificatesFlag(Build.VERSION.SDK_INT)) {
                 PackageManager.GET_SIGNING_CERTIFICATES
             } else {
                 PackageManager.GET_SIGNATURES
@@ -348,7 +424,7 @@ class MainActivity : AudioServiceActivity() {
             0
         }
 
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        return if (ApkSignatureVerifier.usePackageInfoFlagsApi(Build.VERSION.SDK_INT)) {
             packageManager.getPackageInfo(
                 packageName,
                 PackageManager.PackageInfoFlags.of(flags.toLong())
@@ -360,13 +436,13 @@ class MainActivity : AudioServiceActivity() {
 
     @Suppress("DEPRECATION")
     private fun getArchivePackageInfo(apkPath: String): PackageInfo? {
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val flags = if (ApkSignatureVerifier.useSigningCertificatesFlag(Build.VERSION.SDK_INT)) {
             PackageManager.GET_SIGNING_CERTIFICATES
         } else {
             PackageManager.GET_SIGNATURES
         }
 
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        return if (ApkSignatureVerifier.usePackageInfoFlagsApi(Build.VERSION.SDK_INT)) {
             packageManager.getPackageArchiveInfo(
                 apkPath,
                 PackageManager.PackageInfoFlags.of(flags.toLong())
@@ -377,83 +453,41 @@ class MainActivity : AudioServiceActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun extractSignatureSha256Digests(info: PackageInfo): Set<String> {
-        val signatures: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners
+    private fun toRawSigningInfo(info: PackageInfo): ApkSignatureVerifier.RawSigningInfo {
+        return if (ApkSignatureVerifier.useSigningCertificatesFlag(Build.VERSION.SDK_INT)) {
+            ApkSignatureVerifier.RawSigningInfo(
+                apkContentsSigners = info.signingInfo?.apkContentsSigners?.map { it.toByteArray() },
+                signingCertificateHistory = null,
+                legacySignatures = null
+            )
         } else {
-            info.signatures
-        }
-
-        if (signatures.isNullOrEmpty()) return emptySet()
-
-        val md = MessageDigest.getInstance("SHA-256")
-        return signatures.map { sig ->
-            val digest = md.digest(sig.toByteArray())
-            digest.joinToString("") { "%02x".format(it) }
-        }.toSet()
-    }
-
-    private fun verifyApkInternal(apkPath: String): Map<String, Any?> {
-        return try {
-            val file = File(apkPath)
-            if (!file.exists() || !file.isFile || !file.canRead() || file.length() <= 0L) {
-                return mapOf(
-                    "isValid" to false,
-                    "packageNameMatches" to false,
-                    "signatureCompatible" to false,
-                    "errorReason" to "APK file is missing, unreadable, or empty"
-                )
-            }
-
-            val archiveInfo = getArchivePackageInfo(apkPath)
-            if (archiveInfo == null) {
-                return mapOf(
-                    "isValid" to false,
-                    "packageNameMatches" to false,
-                    "signatureCompatible" to false,
-                    "errorReason" to "Unable to parse APK package archive"
-                )
-            }
-
-            val apkPkgName = archiveInfo.packageName
-            val apkVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo).toInt()
-            val apkVersionName = archiveInfo.versionName ?: ""
-            val pkgMatches = apkPkgName == applicationContext.packageName
-
-            val installedInfo = getInstalledPackageInfo(includeSignatures = true)
-            val installedDigests = extractSignatureSha256Digests(installedInfo)
-            val apkDigests = extractSignatureSha256Digests(archiveInfo)
-
-            val signatureCompatible = installedDigests.isNotEmpty() &&
-                apkDigests == installedDigests
-
-            val isValid = pkgMatches && signatureCompatible && apkVersionCode > 0
-
-            val errorReason = when {
-                !pkgMatches -> "Package name mismatch ($apkPkgName != ${applicationContext.packageName})"
-                !signatureCompatible -> "APK signing certificate does not match the installed app"
-                apkVersionCode <= 0 -> "Invalid APK versionCode ($apkVersionCode)"
-                else -> null
-            }
-
-            mapOf(
-                "isValid" to isValid,
-                "packageName" to apkPkgName,
-                "versionCode" to apkVersionCode,
-                "versionName" to apkVersionName,
-                "packageNameMatches" to pkgMatches,
-                "signatureCompatible" to signatureCompatible,
-                "errorReason" to errorReason
-            )
-        } catch (e: Exception) {
-            mapOf(
-                "isValid" to false,
-                "packageNameMatches" to false,
-                "signatureCompatible" to false,
-                "errorReason" to (e.message ?: "APK verification failed")
+            ApkSignatureVerifier.RawSigningInfo(
+                apkContentsSigners = null,
+                signingCertificateHistory = null,
+                legacySignatures = info.signatures?.map { it.toByteArray() }
             )
         }
     }
+
+    private fun verifyApkInternal(apkPath: String?): Map<String, Any?> =
+        ApkSignatureVerifier.verifyApk(
+            apkPath = apkPath,
+            installedPackageName = applicationContext.packageName,
+            sdkInt = Build.VERSION.SDK_INT,
+            archiveInfoProvider = { path ->
+                getArchivePackageInfo(path)?.let { archiveInfo ->
+                    ApkSignatureVerifier.ParsedApkInfo(
+                        packageName = archiveInfo.packageName,
+                        versionCode = PackageInfoCompat.getLongVersionCode(archiveInfo).toInt(),
+                        versionName = archiveInfo.versionName ?: "",
+                        signingInfo = toRawSigningInfo(archiveInfo)
+                    )
+                }
+            },
+            installedSigningInfoProvider = {
+                toRawSigningInfo(getInstalledPackageInfo(includeSignatures = true))
+            }
+        )
 
     private fun hasAudioReadPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -855,6 +889,13 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        ytmAuthState.cancelPendingOnDestroy { pending ->
+            pending.error(
+                "LOGIN_CANCELLED",
+                "Activity destroyed before login completed",
+                null
+            )
+        }
         audioEffectsManager?.release()
         audioEffectsManager = null
         mediaArtworkHelper?.release()

@@ -18,9 +18,18 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal interface KeystoreBackend {
+    fun containsAlias(alias: String): Boolean
+    fun getKey(alias: String): SecretKey?
+    fun deleteEntry(alias: String)
+    fun generateKey(alias: String): SecretKey
+}
+
 class SecureSessionStore internal constructor(
     private val prefs: SharedPreferences,
-    private val keyProvider: () -> SecretKey,
+    private val readKeyProvider: () -> SecretKey?,
+    private val writeKeyProvider: () -> SecretKey,
+    private val resetInvalidatedKey: (() -> SecretKey)? = null,
     private val base64Encode: (ByteArray) -> String = {
         Base64.encodeToString(it, Base64.NO_WRAP)
     },
@@ -32,49 +41,94 @@ class SecureSessionStore internal constructor(
             e is KeyPermanentlyInvalidatedException
     }
 ) {
-    constructor(context: Context) : this(
-        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
-        keyProvider = { getOrCreateSecretKey() }
+    internal constructor(
+        prefs: SharedPreferences,
+        keyProvider: () -> SecretKey,
+        base64Encode: (ByteArray) -> String = {
+            Base64.encodeToString(it, Base64.NO_WRAP)
+        },
+        base64Decode: (String) -> ByteArray = {
+            Base64.decode(it, Base64.NO_WRAP)
+        },
+        isKeyPermanentlyInvalidated: (Throwable) -> Boolean = { e ->
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                e is KeyPermanentlyInvalidatedException
+        }
+    ) : this(
+        prefs = prefs,
+        readKeyProvider = keyProvider,
+        writeKeyProvider = keyProvider,
+        resetInvalidatedKey = null,
+        base64Encode = base64Encode,
+        base64Decode = base64Decode,
+        isKeyPermanentlyInvalidated = isKeyPermanentlyInvalidated
     )
 
-    companion object {
-        const val CHANNEL_NAME = "com.example.paws_music/secure_storage"
-        private const val PREFS_NAME = "paws_secure_session"
-        private const val KEY_ALIAS = "paws_music_ytm_session_key"
-        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val GCM_TAG_LENGTH_BITS = 128
-        private const val KEY_SIZE_BITS = 256
+    internal constructor(
+        prefs: SharedPreferences,
+        keystoreBackend: KeystoreBackend,
+        base64Encode: (ByteArray) -> String = {
+            Base64.encodeToString(it, Base64.NO_WRAP)
+        },
+        base64Decode: (String) -> ByteArray = {
+            Base64.decode(it, Base64.NO_WRAP)
+        },
+        isKeyPermanentlyInvalidated: (Throwable) -> Boolean = { e ->
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                e is KeyPermanentlyInvalidatedException
+        }
+    ) : this(
+        prefs = prefs,
+        readKeyProvider = { getExistingSecretKey(keystoreBackend) },
+        writeKeyProvider = {
+            getOrCreateSecretKey(keystoreBackend, isKeyPermanentlyInvalidated)
+        },
+        resetInvalidatedKey = {
+            keystoreBackend.deleteEntry(KEY_ALIAS)
+            keystoreBackend.generateKey(KEY_ALIAS)
+        },
+        base64Encode = base64Encode,
+        base64Decode = base64Decode,
+        isKeyPermanentlyInvalidated = isKeyPermanentlyInvalidated
+    )
 
-        private fun getOrCreateSecretKey(): SecretKey {
+    constructor(context: Context) : this(
+        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+        keystoreBackend = AndroidKeystoreBackend()
+    )
+
+    private class AndroidKeystoreBackend : KeystoreBackend {
+        private fun loadKeyStore(): KeyStore {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
                 throw UnsupportedOperationException(
                     "AndroidKeyStore AES-GCM requires Android 6.0 (API 23) or higher"
                 )
             }
+            return KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        }
 
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            if (keyStore.containsAlias(KEY_ALIAS)) {
-                val existing = try {
-                    keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-                } catch (_: Exception) {
-                    null
-                }
-                if (existing != null) {
-                    return existing
-                }
-                try {
-                    keyStore.deleteEntry(KEY_ALIAS)
-                } catch (_: Exception) {
-                }
+        override fun containsAlias(alias: String): Boolean =
+            loadKeyStore().containsAlias(alias)
+
+        override fun getKey(alias: String): SecretKey? =
+            loadKeyStore().getKey(alias, null) as? SecretKey
+
+        override fun deleteEntry(alias: String) {
+            loadKeyStore().deleteEntry(alias)
+        }
+
+        override fun generateKey(alias: String): SecretKey {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                throw UnsupportedOperationException(
+                    "AndroidKeyStore AES-GCM requires Android 6.0 (API 23) or higher"
+                )
             }
-
             val keyGenerator = KeyGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_AES,
                 ANDROID_KEYSTORE
             )
             val spec = KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                alias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -85,6 +139,55 @@ class SecureSessionStore internal constructor(
 
             keyGenerator.init(spec)
             return keyGenerator.generateKey()
+        }
+    }
+
+    companion object {
+        const val CHANNEL_NAME = "com.example.paws_music/secure_storage"
+        private const val PREFS_NAME = "paws_secure_session"
+        internal const val KEY_ALIAS = "paws_music_ytm_session_key"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_TAG_LENGTH_BITS = 128
+        private const val KEY_SIZE_BITS = 256
+
+        /**
+         * Read-only key lookup for [read]. Never deletes [KEY_ALIAS] and never generates a
+         * replacement key; any transient Keystore exception propagates directly so [read]
+         * preserves the stored ciphertext.
+         */
+        internal fun getExistingSecretKey(backend: KeystoreBackend): SecretKey? {
+            if (!backend.containsAlias(KEY_ALIAS)) {
+                return null
+            }
+            return backend.getKey(KEY_ALIAS)
+        }
+
+        /**
+         * Key lookup/creation for [write]. Creates [KEY_ALIAS] only when the alias genuinely
+         * does not exist, or regenerates it solely when permanently invalidated. Transient
+         * Keystore failures propagate untouched without deleting [KEY_ALIAS].
+         */
+        internal fun getOrCreateSecretKey(
+            backend: KeystoreBackend,
+            isKeyPermanentlyInvalidated: (Throwable) -> Boolean
+        ): SecretKey {
+            if (!backend.containsAlias(KEY_ALIAS)) {
+                return backend.generateKey(KEY_ALIAS)
+            }
+            val existing = try {
+                backend.getKey(KEY_ALIAS)
+            } catch (e: Exception) {
+                if (isKeyPermanentlyInvalidated(e)) {
+                    backend.deleteEntry(KEY_ALIAS)
+                    return backend.generateKey(KEY_ALIAS)
+                }
+                throw e
+            }
+            return existing
+                ?: throw IllegalStateException(
+                    "AndroidKeyStore alias '$KEY_ALIAS' did not return a SecretKey"
+                )
         }
     }
 
@@ -184,10 +287,11 @@ class SecureSessionStore internal constructor(
                 prefs.edit().remove(key).commit()
                 return null
             }
+            val secretKey = readKeyProvider() ?: return null
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(
                 Cipher.DECRYPT_MODE,
-                keyProvider(),
+                secretKey,
                 GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
             )
             val plaintext = cipher.doFinal(ciphertext)
@@ -218,7 +322,16 @@ class SecureSessionStore internal constructor(
 
     fun write(key: String, value: String) = synchronized(lock) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, keyProvider())
+        try {
+            cipher.init(Cipher.ENCRYPT_MODE, writeKeyProvider())
+        } catch (e: Exception) {
+            val reset = resetInvalidatedKey
+            if (reset != null && isKeyPermanentlyInvalidated(e)) {
+                cipher.init(Cipher.ENCRYPT_MODE, reset())
+            } else {
+                throw e
+            }
+        }
         val iv = cipher.iv
         val ciphertext = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val encoded = "${base64Encode(iv)}:${base64Encode(ciphertext)}"
