@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../core/l10n/app_strings.dart';
 import '../../models/short_video.dart';
+import '../../providers/settings_provider.dart';
 import '../../providers/shorts_provider.dart';
 
 /// Full-screen vertical Shorts feed over portrait videos downloaded
