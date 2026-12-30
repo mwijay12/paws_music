@@ -17,7 +17,7 @@ class LrcLibService {
   }
 
   static const Map<String, String> _headers = {
-    'User-Agent': 'PawsMusic/1.0 (https://github.com/paws-music)',
+    'User-Agent': 'Audentic/3.0.0',
   };
 
   Future<String?> fetchLyrics({

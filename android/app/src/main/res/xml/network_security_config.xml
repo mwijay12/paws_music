@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
+    <!-- Audentic plays user-browsed internet radio streams. The Radio
+         Browser community index contains many legitimate http-only
+         stations alongside https ones, and the built-in Custom Stream
+         feature accepts http:// URLs by design, so cleartext media
+         playback is permitted (the same posture as VLC / Mosix).
+         All Audentic API traffic (Radio Browser, YouTube Music, lyrics,
+         OTA) remains strictly HTTPS. -->
+    <base-config cleartextTrafficPermitted="true" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">localhost</domain>

@@ -394,7 +394,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
               delegate: PinnedBrandHeaderDelegate(
                 topPadding: topPad,
                 backgroundColor: bgColor,
-                appTitle: strings.navNew,
+                appTitle: strings.navExplore,
                 uppercaseTitle: false,
                 ytmAccount: ytmAccount,
                 initials: ytmInitialsFromName(ytmAccount?.accountName),

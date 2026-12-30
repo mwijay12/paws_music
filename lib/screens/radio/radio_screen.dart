@@ -10,10 +10,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/services/radio/radio_browser_service.dart';
 import '../../core/services/youtube/youtube_innertube_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../models/online_radio_station.dart';
 import '../../models/song.dart';
 import '../../providers/online_music_provider.dart';
+import '../../providers/radio_browser_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../widgets/audio_visualizer_bars.dart';
@@ -218,6 +221,8 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
+    _radioSearchDebounce?.cancel();
+    _radioSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -389,6 +394,121 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
     }
   }
 
+  /// Premium Audentic gradient hero introducing Explore Online radio.
+  Widget _buildAudenticRadioHero(ThemeData theme, bool isVi) {
+    final scheme = theme.colorScheme;
+    Widget heroPill(String label) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+        ),
+        child: Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.4,
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [scheme.primary, scheme.secondary],
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: scheme.primary.withValues(alpha: 0.35),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.radio_rounded,
+                        size: 14,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'LIVE',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Spacer(),
+                Icon(
+                  Icons.graphic_eq_rounded,
+                  size: 22,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              isVi ? 'Đài trực tiếp miễn phí' : 'Free Live Radio',
+              style: theme.textTheme.headlineSmall?.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              isVi
+                  ? 'Khám phá hơn 30.000 đài trên toàn thế giới với Audentic — Tanzania, pop, jazz, tin tức & hơn nữa. Không cần tài khoản, không quảng cáo.'
+                  : 'Explore 30,000+ stations worldwide with Audentic — Tanzania, pop, jazz, news & more. No account, no ads.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: Colors.white.withValues(alpha: 0.92),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                heroPill('100% FREE'),
+                heroPill('Radio Browser API'),
+                heroPill(isVi ? 'Phát trực tiếp' : 'Live streaming'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Color _presetAccent(ThemeData theme, int index) {
     final scheme = theme.colorScheme;
     return switch (index % 4) {
@@ -450,8 +570,10 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
       body: RefreshIndicator(
         color: theme.colorScheme.primary,
         backgroundColor: semantic.surfaceElevated,
-        onRefresh: () =>
-            ref.read(ytmRadioFeedProvider.notifier).refresh(force: true),
+        onRefresh: () async {
+          ref.invalidate(onlineStationsProvider(_onlineQuery));
+          await ref.read(ytmRadioFeedProvider.notifier).refresh(force: true);
+        },
         child: CustomScrollView(
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
@@ -511,6 +633,343 @@ class _RadioScreenState extends ConsumerState<RadioScreen>
                 ),
               ),
             ),
+
+            // ── Audentic Explore Online · Radio Browser API ───────────
+            SliverToBoxAdapter(
+              child: _buildAudenticRadioHero(theme, isVi),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                child: TextField(
+                  key: const Key('radio_online_search_field'),
+                  controller: _radioSearchCtrl,
+                  textInputAction: TextInputAction.search,
+                  onChanged: _onRadioSearchChanged,
+                  onSubmitted: (value) {
+                    _radioSearchDebounce?.cancel();
+                    setState(() => _radioQuery = value.trim());
+                  },
+                  decoration: InputDecoration(
+                    hintText: isVi
+                        ? 'Tìm đài trực tiếp…'
+                        : 'Search 30,000+ live stations…',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _radioQuery.isEmpty
+                        ? null
+                        : IconButton(
+                            key: const Key('radio_online_clear_search'),
+                            icon: const Icon(Icons.close_rounded),
+                            tooltip: isVi ? 'Xóa tìm kiếm' : 'Clear search',
+                            onPressed: () {
+                              _radioSearchCtrl.clear();
+                              setState(() => _radioQuery = '');
+                            },
+                          ),
+                    filled: true,
+                    fillColor: semantic.surfaceElevated,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      borderSide: BorderSide(color: semantic.borderSubtle),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      borderSide: BorderSide(color: semantic.borderSubtle),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      borderSide: BorderSide(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.7),
+                      ),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 14,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 60,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  children: [
+                    _RadioQuickChip(
+                      label: isVi ? 'Bình chọn cao nhất' : 'Top Rated',
+                      isSelected: _radioSort == RadioBrowserSort.topVoted,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _radioSort = RadioBrowserSort.topVoted);
+                      },
+                    ),
+                    _RadioQuickChip(
+                      label: isVi ? 'Nghe nhiều nhất' : 'Most Listened',
+                      isSelected: _radioSort == RadioBrowserSort.topClicked,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(
+                          () => _radioSort = RadioBrowserSort.topClicked,
+                        );
+                      },
+                    ),
+                    _RadioQuickChip(
+                      label: '🇹🇿 Tanzania',
+                      isSelected: _radioCountry == 'Tanzania',
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _radioCountry =
+                              _radioCountry == 'Tanzania' ? null : 'Tanzania';
+                        });
+                      },
+                    ),
+                    for (final tag in const [
+                      'pop',
+                      'jazz',
+                      'rock',
+                      'electronic',
+                      'chillout',
+                      'dance',
+                    ])
+                      _RadioQuickChip(
+                        label: tag[0].toUpperCase() + tag.substring(1),
+                        isSelected: _radioTag == tag,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _radioTag = _radioTag == tag ? null : tag;
+                          });
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Row(
+                  children: [
+                    _RadioFilterPill(
+                      icon: Icons.public_rounded,
+                      label: _radioCountry ?? (isVi ? 'Quốc gia' : 'Country'),
+                      isSelected: _radioCountry != null,
+                      onTap: () => _showRadioFacetSheet(
+                        title: isVi ? 'Chọn quốc gia' : 'Choose country',
+                        allLabel: isVi ? 'Tất cả quốc gia' : 'All countries',
+                        facets: countryFacets,
+                        fallbackNames: _fallbackCountries,
+                        selected: _radioCountry,
+                        onSelected: (value) =>
+                            setState(() => _radioCountry = value),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _RadioFilterPill(
+                      icon: Icons.tag_rounded,
+                      label: _radioTag ?? (isVi ? 'Thể loại' : 'Genre'),
+                      isSelected: _radioTag != null,
+                      onTap: () => _showRadioFacetSheet(
+                        title: isVi ? 'Chọn thể loại' : 'Choose genre',
+                        allLabel: isVi ? 'Tất cả thể loại' : 'All genres',
+                        facets: tagFacets,
+                        fallbackNames: _fallbackTags,
+                        selected: _radioTag,
+                        onSelected: (value) =>
+                            setState(() => _radioTag = value),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _RadioFilterPill(
+                      icon: Icons.language_rounded,
+                      label: _radioLanguage != null
+                          ? _radioLanguage![0].toUpperCase() +
+                              _radioLanguage!.substring(1)
+                          : (isVi ? 'Ngôn ngữ' : 'Language'),
+                      isSelected: _radioLanguage != null,
+                      onTap: () => _showRadioFacetSheet(
+                        title: isVi ? 'Chọn ngôn ngữ' : 'Choose language',
+                        allLabel: isVi ? 'Mọi ngôn ngữ' : 'All languages',
+                        facets: languageFacets,
+                        fallbackNames: _fallbackLanguages,
+                        selected: _radioLanguage,
+                        onSelected: (value) =>
+                            setState(() => _radioLanguage = value),
+                      ),
+                    ),
+                    if (_hasRadioFilters)
+                      TextButton.icon(
+                        onPressed: _clearRadioFilters,
+                        icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
+                        label: Text(isVi ? 'Xóa bộ lọc' : 'Clear all'),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (favoriteStations.isNotEmpty) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
+                  child: Text(
+                    isVi ? 'Đài yêu thích của bạn' : 'Your Favorite Stations',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: semantic.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverList.separated(
+                  itemCount: favoriteStations.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final station = favoriteStations[index];
+                    final isCurrent = currentSong?.id == 'radio_${station.uuid}';
+                    return _OnlineStationTile(
+                      station: station,
+                      isCurrent: isCurrent,
+                      isStreaming: isCurrent && isPlaying,
+                      isFavorite: true,
+                      isVi: isVi,
+                      strings: strings,
+                      onTap: () => _playOnlineStation(station),
+                      onFavorite: () => unawaited(
+                        ref.read(radioFavoritesProvider.notifier).toggle(station),
+                      ),
+                      onVote: () => unawaited(_voteForStation(station)),
+                    );
+                  },
+                ),
+              ),
+            ],
+            if (!_isTestEnv) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _radioQuery.isNotEmpty
+                              ? '${isVi ? 'Kết quả cho' : 'Results for'} "$_radioQuery"'
+                              : (isVi
+                                  ? 'Đài trực tuyến hàng đầu'
+                                  : 'Top Online Stations'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            color: semantic.textPrimary,
+                          ),
+                        ),
+                      ),
+                      if (_hasRadioFilters)
+                        TextButton(
+                          onPressed: _clearRadioFilters,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          child: Text(isVi ? 'Xóa' : 'Clear'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (onlineAsync.isLoading && onlineAsync.asData?.value == null)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: SongListSkeleton(itemCount: 5),
+                  ),
+                )
+              else if (onlineAsync.hasError &&
+                  onlineAsync.asData?.value == null)
+                SliverToBoxAdapter(
+                  child: ErrorStateView(
+                    title: isVi
+                        ? 'Radio trực tuyến không khả dụng'
+                        : 'Online radio unavailable',
+                    message: isVi
+                        ? 'Không thể kết nối tới Radio Browser. Kiểm tra kết nối và thử lại — Audentic Picks ở dưới vẫn phát offline.'
+                        : 'Could not reach the Radio Browser index. Check your connection and try again — Audentic Picks below still play.',
+                    retryLabel: strings.retry,
+                    onRetry: () =>
+                        ref.invalidate(onlineStationsProvider(_onlineQuery)),
+                  ),
+                )
+              else if (onlineStations.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Column(
+                      children: [
+                        Text(
+                          isVi
+                              ? 'Không tìm thấy đài. Thử tìm kiếm khác hoặc xóa bộ lọc.'
+                              : 'No stations found. Try another search or clear the filters.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: semantic.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: _clearRadioFilters,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                          ),
+                          child: Text(isVi ? 'Xóa bộ lọc' : 'Clear filters'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverList.separated(
+                    itemCount: onlineStations.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final station = onlineStations[index];
+                      final isCurrent =
+                          currentSong?.id == 'radio_${station.uuid}';
+                      final isFav =
+                          favoriteStations.any((s) => s.uuid == station.uuid);
+                      return _OnlineStationTile(
+                        station: station,
+                        isCurrent: isCurrent,
+                        isStreaming: isCurrent && isPlaying,
+                        isFavorite: isFav,
+                        isVi: isVi,
+                        strings: strings,
+                        onTap: () => _playOnlineStation(station),
+                        onFavorite: () => unawaited(
+                          ref
+                              .read(radioFavoritesProvider.notifier)
+                              .toggle(station),
+                        ),
+                        onVote: () => unawaited(_voteForStation(station)),
+                      );
+                    },
+                  ),
+                ),
+            ],
 
             // Live YTM Mood & Genre Chips Bar (+ quick jump to Live Radio)
             SliverToBoxAdapter(
@@ -1007,6 +1466,335 @@ class _StationTile extends StatelessWidget {
                     ),
                     onPressed: onDelete,
                   ),
+                IconButton(
+                  icon: Icon(
+                    isStreaming
+                        ? Icons.pause_circle_filled_rounded
+                        : Icons.play_circle_fill_rounded,
+                    size: 32,
+                    color: isCurrent ? accent : semantic.textPrimary,
+                  ),
+                  tooltip: isStreaming ? 'Pause' : strings.playNow,
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  onPressed: onTap,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pill chip for the Audentic quick filters (Top Rated / Most Listened /
+/// Tanzania / genres). Minimum 48dp tall for comfortable tapping.
+class _RadioQuickChip extends StatelessWidget {
+  const _RadioQuickChip({
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Semantics(
+        label: label,
+        button: true,
+        selected: isSelected,
+        child: Material(
+          color: isSelected ? scheme.primary : semantic.surfaceElevated,
+          borderRadius: BorderRadius.circular(999),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: onTap,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: isSelected ? Colors.transparent : semantic.borderSubtle,
+                ),
+              ),
+              child: Text(
+                label,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: isSelected ? scheme.onPrimary : semantic.textPrimary,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Facet selector pill (Country / Genre / Language) that opens the
+/// Radio Browser facet sheet.
+class _RadioFilterPill extends StatelessWidget {
+  const _RadioFilterPill({
+    required this.icon,
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
+    final scheme = theme.colorScheme;
+    return Semantics(
+      label: label,
+      button: true,
+      selected: isSelected,
+      child: Material(
+        color: isSelected
+            ? scheme.primary.withValues(alpha: 0.16)
+            : semantic.surfaceElevated,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: isSelected
+                    ? scheme.primary.withValues(alpha: 0.65)
+                    : semantic.borderSubtle,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 18,
+                  color: isSelected ? scheme.primary : semantic.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: isSelected ? scheme.primary : semantic.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(
+                  Icons.expand_more_rounded,
+                  size: 18,
+                  color: isSelected ? scheme.primary : semantic.textSecondary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Premium station tile for live Radio Browser stations: favicon art,
+/// LIVE badge, location/genre subtitle, votes·plays·quality meta,
+/// favorite heart and play/pause. Long-press votes for the station.
+class _OnlineStationTile extends StatelessWidget {
+  const _OnlineStationTile({
+    required this.station,
+    required this.isCurrent,
+    required this.isStreaming,
+    required this.isFavorite,
+    required this.isVi,
+    required this.strings,
+    required this.onTap,
+    required this.onFavorite,
+    required this.onVote,
+  });
+
+  final OnlineRadioStation station;
+  final bool isCurrent;
+  final bool isStreaming;
+  final bool isFavorite;
+  final bool isVi;
+  final AppStrings strings;
+  final VoidCallback onTap;
+  final VoidCallback onFavorite;
+  final VoidCallback onVote;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
+    final accent = theme.colorScheme.primary;
+    final cardColor = isCurrent
+        ? accent.withValues(alpha: 0.12)
+        : semantic.surfaceElevated;
+    final subtitle = station.locationLabel.isEmpty
+        ? station.genreLabel
+        : '${station.locationLabel} • ${station.genreLabel}';
+    final meta = isVi
+        ? '${formatCompactCount(station.votes)} bình chọn • ${formatCompactCount(station.clickCount)} lượt nghe • ${station.qualityLabel}'
+        : '${formatCompactCount(station.votes)} votes • ${formatCompactCount(station.clickCount)} plays • ${station.qualityLabel}';
+
+    return Semantics(
+      label: '${station.name}, $subtitle',
+      hint: isVi ? 'Nhấn giữ để bình chọn' : 'Long press to vote',
+      button: true,
+      child: Material(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onVote,
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isCurrent
+                    ? accent.withValues(alpha: 0.65)
+                    : semantic.borderSubtle,
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: isStreaming
+                      ? Center(
+                          child: AudioVisualizerBars(
+                            isPlaying: true,
+                            barCount: 4,
+                            height: 22,
+                            color: accent,
+                          ),
+                        )
+                      : ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: ArtworkImage(
+                            artworkPath:
+                                station.favicon.trim().isEmpty
+                                    ? null
+                                    : station.favicon.trim(),
+                            width: 50,
+                            height: 50,
+                          ),
+                        ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              station.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: isCurrent
+                                    ? accent
+                                    : semantic.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: accent.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              strings.liveBadge,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.5,
+                                color: accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        isStreaming
+                            ? '${strings.nowStreaming} • ${station.genreLabel}'
+                            : subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: semantic.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: semantic.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: ValueKey('radio_favorite_${station.uuid}'),
+                  icon: Icon(
+                    isFavorite
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    size: 22,
+                    color: isFavorite ? accent : semantic.textSecondary,
+                  ),
+                  tooltip: isFavorite
+                      ? (isVi ? 'Xóa khỏi yêu thích' : 'Remove from favorites')
+                      : (isVi ? 'Thêm vào yêu thích' : 'Add to favorites'),
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  onPressed: onFavorite,
+                ),
                 IconButton(
                   icon: Icon(
                     isStreaming

@@ -37,7 +37,7 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     textPrimary: Color(0xFF14151A),
     textSecondary: Color(0xFF525666),
     textMuted: Color(0xFF606578),
-    accentGlow: Color(0x331DB954),
+    accentGlow: Color(0x337C5CFF),
     scrim: Color(0x66000000),
     isOled: false,
   );
@@ -50,7 +50,7 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     textPrimary: AppTheme.textPrimaryDark,
     textSecondary: AppTheme.textSecondaryDark,
     textMuted: AppTheme.textMutedDark,
-    accentGlow: Color(0x4D1DB954),
+    accentGlow: Color(0x4D7C5CFF),
     scrim: Color(0x99000000),
     isOled: false,
   );
@@ -63,7 +63,7 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     textPrimary: AppTheme.textPrimaryDark,
     textSecondary: AppTheme.textSecondaryDark,
     textMuted: AppTheme.textMutedDark,
-    accentGlow: Color(0x4D1DB954),
+    accentGlow: Color(0x4D7C5CFF),
     scrim: Color(0xCC000000),
     isOled: true,
   );
@@ -126,7 +126,7 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
 }
 
 abstract final class AppTheme {
-  static const Color _brandSeed = Color(0xFF1DB954);
+  static const Color _brandSeed = Color(0xFF7C5CFF);
   static const Color brandSeed = _brandSeed;
   static const String fontFamily = 'GoogleSans';
 

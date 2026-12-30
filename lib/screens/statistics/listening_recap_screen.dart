@@ -1327,7 +1327,7 @@ class _ShareSummaryStoryCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 7),
                       Text(
-                        'Pawse',
+                        'Audentic',
                         style: TextStyle(
                           fontFamily: baseFont,
                           fontSize: 12.5,

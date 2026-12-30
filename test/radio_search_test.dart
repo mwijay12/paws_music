@@ -235,9 +235,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
 
+        // Audentic's Explore Online hero/search/filters now sit above the
+        // built-in stations, so scroll further to surface the active tile.
         await tester.drag(
           find.byType(CustomScrollView),
-          const Offset(0, -250),
+          const Offset(0, -700),
         );
         await tester.pump();
         expect(
@@ -386,7 +388,7 @@ void main() {
 
         expect(find.byKey(const Key('floating_pill_nav_bar')), findsOneWidget);
         expect(find.text('Home'), findsOneWidget);
-        expect(find.text('New'), findsOneWidget);
+        expect(find.text('Explore'), findsOneWidget);
         expect(find.text('Radio'), findsOneWidget);
         expect(find.text('Library'), findsOneWidget);
         expect(find.text('Search'), findsOneWidget);
@@ -462,7 +464,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
 
         expect(find.text('Trang chủ'), findsOneWidget);
-        expect(find.text('Mới'), findsOneWidget);
+        expect(find.text('Khám phá'), findsOneWidget);
         expect(find.text('Radio'), findsOneWidget);
         expect(find.text('Thư viện'), findsOneWidget);
         expect(find.text('Tìm kiếm'), findsOneWidget);

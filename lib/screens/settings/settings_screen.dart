@@ -1024,8 +1024,8 @@ class SettingsScreen extends ConsumerWidget {
             ),
             subtitle: Text(
               strings.language == AppLanguage.vi
-                  ? 'Đồng bộ màu nhấn theo hình nền trên Android 12+. Tự động dùng màu xanh Pawse trên phiên bản cũ hơn.'
-                  : 'Match accent colors to your wallpaper on Android 12+. Falls back to Pawse green on older Android versions.',
+                  ? 'Đồng bộ màu nhấn theo hình nền trên Android 12+. Tự động dùng màu tím Audentic trên phiên bản cũ hơn.'
+                  : 'Match accent colors to your wallpaper on Android 12+. Falls back to Audentic violet on older Android versions.',
             ),
             value: ref.watch(useDynamicColorProvider).value ?? true,
             onChanged: (next) =>
@@ -3175,7 +3175,7 @@ class _CrashReportsTile extends StatelessWidget {
       title: strings.crashReportsTitle,
       emptyText: strings.crashReportsEmpty,
       clearedText: strings.crashReportsCleared,
-      shareSubject: 'Pawse Crash Reports',
+      shareSubject: 'Audentic Crash Reports',
       strings: strings,
       readLogs: () => CrashReporter.instance.readCrashLogs(),
       getSizeBytes: () => CrashReporter.instance.getCrashLogSizeBytes(),
@@ -3208,7 +3208,7 @@ class _DiagnosticLogsTile extends StatelessWidget {
       title: strings.diagnosticLogsTitle,
       emptyText: strings.diagnosticLogsEmpty,
       clearedText: strings.diagnosticLogsCleared,
-      shareSubject: 'Pawse Diagnostic Logs',
+      shareSubject: 'Audentic Diagnostic Logs',
       strings: strings,
       readLogs: () => AppLogger.instance.readLogs(),
       getSizeBytes: () => AppLogger.instance.getLogSizeBytes(),

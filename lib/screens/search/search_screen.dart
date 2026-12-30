@@ -458,7 +458,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             }
 
             const genreAccents = [
-              Color(0xFF1DB954),
+              Color(0xFF7C5CFF),
               Color(0xFF38BDF8),
               Color(0xFFA78BFA),
               Color(0xFFF59E0B),

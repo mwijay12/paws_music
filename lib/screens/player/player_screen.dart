@@ -1608,7 +1608,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   size: isCompact ? 38 : 42,
                   iconSize: isCompact ? 20 : 22,
                   iconColor: inAnyPlaylist
-                      ? const Color(0xFF1DB954)
+                      ? const Color(0xFF7C5CFF)
                       : Colors.white,
                   fillColor: Colors.white.withValues(alpha: 0.08),
                   borderColor: Colors.white.withValues(alpha: 0.14),
@@ -2025,7 +2025,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     isFavorite
                         ? Icons.favorite_rounded
                         : Icons.favorite_border_rounded,
-                    color: isFavorite ? const Color(0xFF1DB954) : null,
+                    color: isFavorite ? const Color(0xFF7C5CFF) : null,
                   ),
                   title: Text(
                     isFavorite
@@ -2069,7 +2069,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       isDownloaded
                           ? Icons.check_circle_rounded
                           : Icons.download_rounded,
-                      color: isDownloaded ? const Color(0xFF1DB954) : null,
+                      color: isDownloaded ? const Color(0xFF7C5CFF) : null,
                     ),
                     title: Text(
                       isDownloaded
@@ -2590,7 +2590,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     ytmSession != null &&
                     ytmSession.isValid;
                 final theme = Theme.of(sheetContext);
-                const checkedColor = Color(0xFF1DB954);
+                const checkedColor = Color(0xFF7C5CFF);
 
                 Widget buildLocalSection() {
                   return Column(

@@ -45,7 +45,7 @@ class PawsMediaSessionService {
   PawsMediaSessionService._();
 
   static const String notificationChannelId = 'com.paws_music.channel.audio';
-  static const String notificationChannelName = 'Pawse Playback';
+  static const String notificationChannelName = 'Audentic Playback';
   static const String notificationChannelDescription =
       'Music playback, lock screen, and Bluetooth media controls';
   static const Color notificationAccentColor = Color(0xFF65E9D4);
@@ -337,7 +337,7 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
               : null);
 
     if (!_enableNotification) {
-      return MediaItem(id: song.id, title: 'Pawse', duration: resolvedDuration);
+      return MediaItem(id: song.id, title: 'Audentic', duration: resolvedDuration);
     }
 
     final cleanArtist = song.artist.trim().isNotEmpty
@@ -347,7 +347,7 @@ class PawsAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
     return MediaItem(
       id: song.id,
-      title: song.title.trim().isNotEmpty ? song.title.trim() : 'Pawse',
+      title: song.title.trim().isNotEmpty ? song.title.trim() : 'Audentic',
       artist: cleanArtist,
       album: cleanAlbum,
       duration: resolvedDuration,

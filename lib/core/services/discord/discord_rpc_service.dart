@@ -85,7 +85,7 @@ class DiscordRpcService {
         'properties': <String, dynamic>{
           'os': 'Android',
           'browser': 'Discord Android',
-          'device': 'Pawse',
+          'device': 'Audentic',
         },
         'intents': 0,
       },
@@ -124,7 +124,7 @@ class DiscordRpcService {
         'since': 0,
         'activities': <Map<String, dynamic>>[
           <String, dynamic>{
-            'name': 'Pawse',
+            'name': 'Audentic',
             'type': 2, // Listening
             'details': song.title,
             'state': song.artist,

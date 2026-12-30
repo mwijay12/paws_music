@@ -355,7 +355,7 @@ class BackupService {
     await SharePlus.instance.share(
       ShareParams(
         files: [XFile(file.path)],
-        text: 'Pawse Library Backup',
+        text: 'Audentic Library Backup',
       ),
     );
     return file;

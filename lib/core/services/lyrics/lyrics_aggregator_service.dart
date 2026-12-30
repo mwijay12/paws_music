@@ -36,7 +36,7 @@ class LyricsAggregatorService {
       'https://api-lyrics.simpmusic.org/v1/';
 
   static const Map<String, String> _defaultHeaders = <String, String>{
-    'User-Agent': 'PawsMusic/1.0 (https://github.com/quocdv-cat/paws_music)',
+    'User-Agent': 'Audentic/3.0.0',
     'Accept': 'application/json',
   };
 

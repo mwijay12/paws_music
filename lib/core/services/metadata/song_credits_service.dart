@@ -428,7 +428,7 @@ class SongCreditsService {
     }
 
     const headers = {
-      'User-Agent': 'PawsMusic/1.8.3 (https://github.com/quocdv-cat/paws_music)',
+      'User-Agent': 'Audentic/3.0.0',
       'Accept': 'application/json',
     };
 

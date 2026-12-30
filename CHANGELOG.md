@@ -8,6 +8,13 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Audentic 3.0 Remake (`3.0.0+4027`)
+- **Rebrand Pawse → Audentic:** new equalizer-"A" logo and launcher icons, violet→cyan brand seed (`#7C5CFF`, replacing `#1DB954`), Audentic splash, notifications, Discord presence, backup share text and OTA-facing strings. The internal application ID `com.example.paws_music` and the `paws_music` Dart package/database are intentionally retained (see [`ADR-001`](docs/decisions/ADR-001-APPLICATION-IDENTITY.md)) so existing installs, libraries, playlists and signed OTA updates carry over in place.
+- **Explore Online free live radio (Radio Browser API):** new [`RadioBrowserService`](lib/core/services/radio/radio_browser_service.dart) over the free, key-less [radio-browser.info](https://www.radio-browser.info) index — server discovery via `all.api.radio-browser.info` with `de1/de2/nl1/at1` mirror failover, `Audentic/3.0.0` User-Agent, `hidebroken=true` search ranked by votes or clickcount, tag/country/language facet indexes, stream resolution + click registration on play (`/json/url/{uuid}`), and community voting (`/json/vote/{uuid}`).
+- **Premium Radio experience:** gradient Audentic hero on the Radio tab, debounced station search, quick chips (Top Rated, Most Listened, 🇹🇿 Tanzania, genres), Country/Genre/Language facet sheets with live station counts and offline fallbacks, favicon station tiles with votes/plays/bitrate meta, on-device favorites, and an Explore-tab "Free Online Radio" entry card — all playing through the existing queue/player/notification pipeline via [`OnlineRadioStation.toSong()`](lib/models/online_radio_station.dart). YouTube Music mixes, curated built-in stations and custom streams are preserved.
+- **Android:** launcher label "Audentic", regenerated adaptive + legacy mipmap icons and violet→cyan adaptive background, and cleartext permitted for browsed radio media streams only (all API traffic remains HTTPS).
+- **Tests:** new `test/audentic_radio_test.dart` covering Radio Browser JSON parsing, search-param/URI building, HTTPS preference, favorites persistence format, query equality and a 360dp hero/search widget test; existing nav/theme/recap/notification/backup expectations updated for the Audentic brand.
+
 ---
 
 ## [2.0.5+4026] — 2026-12-30

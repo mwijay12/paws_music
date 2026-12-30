@@ -228,7 +228,7 @@ void main() {
         final checkedFinder = find.byKey(ValueKey('playlist_checked_$pChecked'));
         expect(checkedFinder, findsOneWidget);
         final checkedIcon = tester.widget<Icon>(checkedFinder);
-        expect(checkedIcon.color, const Color(0xFF1DB954));
+        expect(checkedIcon.color, const Color(0xFF7C5CFF));
         expect(find.byKey(ValueKey('playlist_checked_$pEmpty')), findsNothing);
 
         // Tap unchecked playlist -> adds song and shows green checkmark live

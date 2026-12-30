@@ -875,9 +875,9 @@ void main() {
       // Disable notifications while playing -> redacts metadata/artwork
       await AudioPlayerService.instance.applyPlaybackSettings(enableNotification: false);
       await _waitUntil(
-        () => handler.mediaItem.valueOrNull?.title == 'Pawse',
+        () => handler.mediaItem.valueOrNull?.title == 'Audentic',
       );
-      expect(handler.mediaItem.valueOrNull?.title, equals('Pawse'));
+      expect(handler.mediaItem.valueOrNull?.title, equals('Audentic'));
       expect(handler.mediaItem.valueOrNull?.artist, isNull);
       expect(handler.mediaItem.valueOrNull?.artUri, isNull);
 

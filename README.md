@@ -1,13 +1,13 @@
 <div align="center">
-  <img src="assets/images/app_logo.png" alt="Pawse Logo" width="112" height="112" />
-  <h1>Pawse</h1>
+  <img src="assets/images/app_logo.png" alt="Audentic Logo" width="112" height="112" />
+  <h1>Audentic</h1>
   <p>
-    <strong>Offline &amp; YouTube Music Player for Android</strong><br />
-    Adaptive Liquid Glass UI · Material You · Synced Lyrics &amp; Video PiP · Listening Recap · Ed25519 OTA Updates
+    <strong>Premium Offline, YouTube Music &amp; Free Live Radio Player for Android</strong><br />
+    Explore Online Radio · Adaptive Liquid Glass UI · Material You · Synced Lyrics &amp; Video PiP · Listening Recap · Ed25519 OTA Updates
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-2.0.5%2B4026-1DB954?style=flat-square" alt="Version 2.0.5+4026" />
+    <img src="https://img.shields.io/badge/version-3.0.0%2B4027-7C5CFF?style=flat-square" alt="Version 3.0.0+4027" />
     <img src="https://img.shields.io/badge/Dart-%5E3.12.2-0175C2?style=flat-square&logo=dart&logoColor=white" alt="Dart ^3.12.2" />
     <img src="https://img.shields.io/badge/Android-minSdk%2026%20%7C%20compileSdk%2037-3DDC84?style=flat-square&logo=android&logoColor=black" alt="Android minSdk 26, compileSdk 37" />
     <img src="https://img.shields.io/badge/State-Riverpod%203%20%2B%20Drift%20v3-0A0A0D?style=flat-square" alt="Riverpod 3 and Drift v3" />
@@ -18,17 +18,31 @@
 
 ---
 
-**Paws Music** (Android launcher label: **Pawse**, `com.example.paws_music` per [`ADR-001`](docs/decisions/ADR-001-APPLICATION-IDENTITY.md)) is a hybrid offline and YouTube Music player for Android built with **Flutter**, **Riverpod 3**, **Drift v3 (`sqlite3` Native Assets)**, **`just_audio`**, **`video_player`**, and **`audio_service`**. Designed around a dark-OLED **DeviceTier-aware Liquid Glass** aesthetic with opt-in **Material You Dynamic Color**, bundled **Google Sans** typography, and full **English / Tiếng Việt** localization, it unifies local audio playback, authenticated YouTube Music streaming, live hybrid Radio, word-synced multi-provider lyrics with shareable Lyric Cards, in-place Music Video + PiP, offline Listening Recap Stories, a 5-band hardware equalizer with auto-headroom protection, Android Auto, Discord RPC, and Ed25519-signed in-app OTA updates.
+**Audentic** (Android launcher label: **Audentic**; the internal application ID `com.example.paws_music` is retained from its Pawse predecessor per [`ADR-001`](docs/decisions/ADR-001-APPLICATION-IDENTITY.md) so existing installs, libraries, playlists and OTA updates carry over in place) is a premium offline, online and live-radio player for Android built with **Flutter**, **Riverpod 3**, **Drift v3 (`sqlite3` Native Assets)**, **`just_audio`**, **`video_player`**, and **`audio_service`**. Designed around a dark-OLED **DeviceTier-aware Liquid Glass** aesthetic with opt-in **Material You Dynamic Color**, bundled **Google Sans** typography, and full **English / Tiếng Việt** localization, it unifies local audio playback, authenticated YouTube Music streaming, live hybrid Radio, word-synced multi-provider lyrics with shareable Lyric Cards, in-place Music Video + PiP, offline Listening Recap Stories, a 5-band hardware equalizer with auto-headroom protection, Android Auto, Discord RPC, and Ed25519-signed in-app OTA updates.
 
 > **Distribution Model (`v2.0.5+4026` Published Release):** Distributed via signed GitHub Releases (universal `app-release.apk`, split-ABI `arm64-v8a` / `armeabi-v7a` / `x86_64` APKs with unified `versionCode=4026`, and `app-release.aab`, tag [`v2.0.5`](https://github.com/quocdv-cat/paws_music/releases/tag/v2.0.5)) using application ID `com.example.paws_music` with live Ed25519-signed in-app OTA updates ([`update/manifest.json`](update/manifest.json)). Release builds enforce **R8 code/resource shrinking**, **ART Startup Baseline Profiles**, pinned signing certificate parity in CI, and mandatory OTA manifest expiry (`expiresAt <= 90` days).
+
+---
+
+## 🎧 Audentic 3.0 — Explore Online Free Radio (Radio Browser API)
+
+Audentic 3.0 is a premium remake of the Pawse player — same hardened playback engine, library, lyrics and YouTube Music stack, rebranded around a violet→cyan identity (`#7C5CFF` seed, new equalizer-"A" logo and launcher icons) and rebuilt around **Explore Online**: free live radio from the open [Radio Browser](https://www.radio-browser.info/) community index (30,000+ stations, no API key, no account, no ads), in the spirit of open-source players such as [Mosix Music Player](https://github.com/mwijay12/Mosix-Music-Player).
+
+- **Real Radio Browser client** ([`radio_browser_service.dart`](lib/core/services/radio/radio_browser_service.dart)): `GET /json/stations/search` with `hidebroken=true`, ranked by `votes` (Top Rated) or `clickcount` (Most Listened); facet indexes `GET /json/tags`, `/json/countries`, `/json/languages` (ordered by `stationcount`); click registration + stream resolution via `GET /json/url/{stationuuid}` on every play; community voting via `GET /json/vote/{stationuuid}` (long-press a station tile). Audentic identifies itself with an `Audentic/3.0.0` User-Agent as the API asks, discovers mirrors via `all.api.radio-browser.info/json/servers` and fails over across `de1/de2/nl1/at1` hosts, preferring HTTPS-resolved streams while keeping http-only community stations reachable.
+- **Explore tab** (`/explore`): a gradient **Free Online Radio** card jumps straight into live stations, above the YouTube Music new-release shelves.
+- **Radio tab** (`/radio`): premium gradient hero, debounced station search (450 ms), quick chips (**Top Rated**, **Most Listened**, **🇹🇿 Tanzania**, pop/jazz/rock/electronic/chillout/dance), and **Country / Genre / Language** facet sheets with live station counts (curated offline fallbacks included). Station tiles ([`online_radio_station.dart`](lib/models/online_radio_station.dart)) show favicon art, country/state, tags, codec + bitrate, votes and plays; tapping plays through the exact same queue, mini-player, full player and media-notification pipeline as local files via [`radio_browser_provider.dart`](lib/providers/radio_browser_provider.dart). Heart any station to keep it in **Your Favorite Stations** (persisted on-device, no account).
+- **Everything below stays intact**: YouTube Music mixes/shelves, the curated Audentic Picks built-in stations (SomaFM, Nightride FM, Radio Paradise…) that keep playing even offline, and custom stream URLs.
+- **Providers** ([`radio_browser_provider.dart`](lib/providers/radio_browser_provider.dart)): per-query cached `FutureProvider.family` stations, facet providers, and an offline-first favorites notifier — all guarded so widget tests never touch the network.
+
+> **Radio streaming note:** many community stations are http-only, so Audentic permits cleartext *media playback* for-browsed radio streams (the same posture as VLC/Mosix). Every Audentic API call — Radio Browser, YouTube Music, lyrics, OTA — remains strictly HTTPS.
 
 ---
 
 ## ✨ Key Features
 
 ### 🎵 Synced YouTube Music Discovery, Two-Way Sync & Hardened Stream Proxy
-- **Unified Home, New & Hybrid Radio Feeds**:
-  - **Home** (`/`), **New** (`/explore` via `FEmusic_new_releases` + `FEmusic_charts`), and **Hybrid Radio** (`/radio` via `FEmusic_moods_and_genres` + built-in/custom Live Internet Radio with a quick `Live Radio` / `Đài trực tiếp` jump chip) share a single InnerTube shelf engine ([`ytm_feed_widgets.dart`](lib/widgets/ytm_feed_widgets.dart)) supporting signed-in and anonymous browsing, `hl`/`gl` locale + `US` fallback, pull-to-refresh, `syncIfStale`, and scroll-to-collapse `_CompactFloatingDock`.
+- **Unified Home, Explore & Hybrid Radio Feeds**:
+  - **Home** (`/`), **Explore** (`/explore` via `FEmusic_new_releases` + `FEmusic_charts`), and **Hybrid Radio** (`/radio` via `FEmusic_moods_and_genres` + built-in/custom Live Internet Radio with a quick `Live Radio` / `Đài trực tiếp` jump chip) share a single InnerTube shelf engine ([`ytm_feed_widgets.dart`](lib/widgets/ytm_feed_widgets.dart)) supporting signed-in and anonymous browsing, `hl`/`gl` locale + `US` fallback, pull-to-refresh, `syncIfStale`, and scroll-to-collapse `_CompactFloatingDock`.
   - Isolated `ytmSearchResultsProvider` ensures Search queries never contaminate `New` or `Radio` feeds.
 - **Encrypted Google WebView Auth & Channel Switching**: Sign in natively through [`YouTubeLoginActivity`](android/app/src/main/kotlin/com/example/paws_music/YouTubeLoginActivity.kt) (`com.example.paws_music/ytm_auth`), immediately purging transient WebView cookies, `WebStorage`, cache, and history after extraction (`clearWebViewArtifacts()`), while persisting credentials encrypted via [`SecureSessionStore`](android/app/src/main/kotlin/com/example/paws_music/SecureSessionStore.kt) (`AndroidKeyStore` AES-256-GCM). Supports Brand/Personal channel switching and cookie sign-in.
 - **Two-Way Sync, Native JS Challenge Solver & Studio Counterparts**: Sync likes, playlist create/edit/delete/reorder, listening history/watchtime (`YouTubeWatchtimeReporter`), cross-device `ServerQueue` handoff, MV → studio audio (`ATV`) counterpart swapping (`YouTubeSongCounterpartsService`), `Non-DRC` audio prioritization, and native `androidx.javascriptengine` challenge solving (`YouTubeChallengeSolver.kt`).
@@ -38,7 +52,7 @@
 ### 💎 Adaptive Liquid Glass UI, Material You & In-Place Music Video
 - **Responsive Shell & Predictive Back**: [`AppShell`](lib/core/routes/app_router.dart) displays a frosted 5-tab pill navigation bar (`<600dp`, expanding `_CompactFloatingDock` on Home/New/Radio scroll) or a Material 3 `NavigationRail` (`>=600dp`, extended `>=840dp`), paired with Android Predictive Back (`enableOnBackInvokedCallback="true"`).
 - **2-Column Landscape Player & In-Place Music Video + PiP**: [`PlayerScreen`](lib/screens/player/player_screen.dart) automatically switches to a 2-column landscape/tablet layout (`>=600dp` or compact landscape). For `ytm://` tracks, [`MusicVideoOverlay`](lib/screens/player/widgets/music_video_overlay.dart) plays muted, position-synced video via `YouTubeStreamProxy` + Android `SurfaceView` (`VideoViewType.platformView`) with automatic `360p` decoder fallback (verified on MediaTek Android 10 & Tensor Android 17) and **Picture-in-Picture** (`API 26+`).
-- **DeviceTier Adaptive Glass & Material You Dynamic Color**: [`DeviceTierService`](lib/core/services/device/device_tier_service.dart) classifies devices into `flagship` (incl. 6GB+ flagship SoCs such as Pixel 6a Tensor), `midRange`, or `lowEnd` to throttle `BackdropFilter` cost automatically inside [`GlassContainer`](lib/widgets/glass_container.dart), alongside centered Liquid Glass `More` and `Add to Playlist` dialogs on `PlayerScreen` (`#1DB954` checkmarks across YTM & Local playlists), opt-in **Material You Dynamic Color** (Android 12+ wallpaper seed with `#1DB954` fallback), **Faster Glass** toggle, and an ART startup **Baseline Profile** (`baseline-prof.txt`).
+- **DeviceTier Adaptive Glass & Material You Dynamic Color**: [`DeviceTierService`](lib/core/services/device/device_tier_service.dart) classifies devices into `flagship` (incl. 6GB+ flagship SoCs such as Pixel 6a Tensor), `midRange`, or `lowEnd` to throttle `BackdropFilter` cost automatically inside [`GlassContainer`](lib/widgets/glass_container.dart), alongside centered Liquid Glass `More` and `Add to Playlist` dialogs on `PlayerScreen` (`#7C5CFF` checkmarks across YTM & Local playlists), opt-in **Material You Dynamic Color** (Android 12+ wallpaper seed with `#7C5CFF` fallback), **Faster Glass** toggle, and an ART startup **Baseline Profile** (`baseline-prof.txt`).
 - **Themes, Typography & Bilingual EN/VI**: Light, Dark, Pure Black OLED (`#000000`), and System themes using `AppSemanticColors` tokens, bundled **Google Sans** fonts ([`assets/fonts/`](assets/fonts/)), friendly EN/VI errors ([`UserFriendlyError`](lib/core/utils/user_friendly_error.dart)), and `>=48dp` interactive targets across `font_scale` up to `1.3x+`.
 
 ### 📝 Multi-Provider Lyrics, Lyric Cards & Offline Recap Stories

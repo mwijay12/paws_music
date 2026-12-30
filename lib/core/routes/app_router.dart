@@ -499,7 +499,7 @@ class _AppShellState extends ConsumerState<AppShell>
 
     final labels = [
       strings.navHome,
-      strings.navNew,
+      strings.navExplore,
       strings.navRadio,
       strings.navLibrary,
       strings.navSearch,
