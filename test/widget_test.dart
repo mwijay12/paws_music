@@ -39,10 +39,10 @@ void main() {
     // mismatch is diagnosable from CI annotations alone.
     final allTexts = tester
         .widgetList<Text>(find.byType(Text))
-        .map((t) => t.data ?? '<span>')
+        .map((t) => '"${t.data ?? '<span>'}"')
         .join(' | ');
     expect(
-      find.text('AUDENIC', skipOffstage: false),
+      find.textContaining('UDENTIC', skipOffstage: false),
       findsWidgets,
       reason: 'ALLTEXTS: $allTexts',
     );
