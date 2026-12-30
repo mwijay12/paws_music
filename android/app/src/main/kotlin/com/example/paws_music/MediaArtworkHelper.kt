@@ -1,20 +1,25 @@
 package com.example.paws_music
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.FileProvider
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -30,9 +35,152 @@ class MediaArtworkHelper(
 ) {
     companion object {
         const val CHANNEL_NAME = "com.example.paws_music/media_artwork"
+        const val FILE_PROVIDER_AUTHORITY_SUFFIX = ".app_updater.fileprovider"
+        const val NOTIFICATION_ARTWORK_DIR_NAME = "notification_artwork"
+        const val NETWORK_ARTWORK_CACHE_DIR_NAME = "artwork_cache"
+        const val CUSTOM_ARTWORK_DIR_NAME = "custom_artwork"
         const val DEFAULT_MAX_NOTIFICATION_ART_PX = 512
         const val MAX_NOTIFICATION_CACHE_FILES = 48
         const val MAX_NOTIFICATION_CACHE_BYTES = 8L * 1024L * 1024L
+
+        val SYSTEM_UI_MEDIA_PACKAGES: List<String> = listOf(
+            "com.android.systemui",
+            "com.google.android.projection.gearhead",
+            "com.google.android.gms",
+        )
+
+        /**
+         * Returns the FileProvider authority for [packageName].
+         */
+        @JvmStatic
+        fun fileProviderAuthority(packageName: String): String =
+            "${packageName.trim()}$FILE_PROVIDER_AUTHORITY_SUFFIX"
+
+        /**
+         * Least-privilege artwork subdirectories allowed to be exposed via FileProvider.
+         * Never exposes root `files/`, root `cache/`, `updates/`, or `app_flutter/paws_music.sqlite`.
+         */
+        @JvmStatic
+        fun allowedArtworkDirectories(cacheDir: File, filesDir: File): List<File> = listOf(
+            File(cacheDir, NOTIFICATION_ARTWORK_DIR_NAME),
+            File(cacheDir, NETWORK_ARTWORK_CACHE_DIR_NAME),
+            File(filesDir, NOTIFICATION_ARTWORK_DIR_NAME),
+            File(filesDir, CUSTOM_ARTWORK_DIR_NAME),
+        )
+
+        /**
+         * Validates that [rawPath] resolves to an existing, non-empty regular file strictly
+         * contained inside one of [allowedDirs] after canonicalization (defense-in-depth
+         * against `..` traversal, prefix confusion, and symlink escapes). Fails closed with `null`.
+         */
+        @JvmStatic
+        fun resolveAllowedArtworkFile(rawPath: String?, allowedDirs: List<File>): File? {
+            if (rawPath.isNullOrBlank() || allowedDirs.isEmpty()) return null
+            val trimmed = rawPath.trim()
+            if (trimmed.contains('\u0000')) return null
+
+            val candidate = if (trimmed.startsWith("file:", ignoreCase = true)) {
+                try {
+                    val parsed = URI(trimmed)
+                    if (!parsed.scheme.equals("file", ignoreCase = true)) return null
+                    File(parsed)
+                } catch (_: Exception) {
+                    return null
+                }
+            } else if (trimmed.contains("://")) {
+                return null
+            } else {
+                File(trimmed)
+            }
+
+            val canonicalFile = try {
+                candidate.canonicalFile
+            } catch (_: Exception) {
+                return null
+            }
+
+            if (!canonicalFile.exists() || !canonicalFile.isFile || canonicalFile.length() <= 0L) {
+                return null
+            }
+
+            val fileCanonicalPath = canonicalFile.path
+            val isContained = allowedDirs.any { dir ->
+                val dirCanonicalPath = try {
+                    dir.canonicalFile.path
+                } catch (_: Exception) {
+                    return@any false
+                }
+                val requiredPrefix = if (dirCanonicalPath.endsWith(File.separator)) {
+                    dirCanonicalPath
+                } else {
+                    dirCanonicalPath + File.separator
+                }
+                fileCanonicalPath.startsWith(requiredPrefix)
+            }
+
+            return if (isContained) canonicalFile else null
+        }
+
+        /**
+         * Grants read-only URI permission for [contentUri] to each media UI consumer package in
+         * [packages], isolating failures on optional/uninstalled packages so `com.android.systemui`
+         * is always granted.
+         */
+        @JvmStatic
+        fun grantReadPermissionToMediaPackages(
+            contentUri: String?,
+            packages: List<String> = SYSTEM_UI_MEDIA_PACKAGES,
+            granter: (packageName: String, uri: String) -> Unit,
+        ): List<String> {
+            if (!isContentUri(contentUri)) return emptyList()
+            val normalized = contentUri!!.trim()
+            val granted = mutableListOf<String>()
+            for (pkg in packages) {
+                val targetPkg = pkg.trim()
+                if (targetPkg.isEmpty()) continue
+                try {
+                    granter(targetPkg, normalized)
+                    granted.add(targetPkg)
+                } catch (_: Exception) {
+                    // Optional packages (e.g. Android Auto) may not be installed on all devices.
+                }
+            }
+            return granted
+        }
+
+        /**
+         * Validates [rawPath] containment inside [allowedDirs], builds a FileProvider `content://`
+         * URI bound to [packageName]'s authority, and grants read permission to system media UI
+         * packages. Fails closed (`null`) if containment fails or [uriBuilder] does not return a
+         * `content://` URI for the expected authority.
+         */
+        @JvmStatic
+        fun shareArtworkFileAsContentUri(
+            rawPath: String?,
+            allowedDirs: List<File>,
+            packageName: String,
+            uriBuilder: (authority: String, canonicalFile: File) -> String?,
+            packages: List<String> = SYSTEM_UI_MEDIA_PACKAGES,
+            granter: (packageName: String, uri: String) -> Unit,
+        ): String? {
+            val trimmedPkg = packageName.trim()
+            if (trimmedPkg.isEmpty()) return null
+            val canonicalFile = resolveAllowedArtworkFile(rawPath, allowedDirs) ?: return null
+            val authority = fileProviderAuthority(trimmedPkg)
+            val contentUri = try {
+                uriBuilder(authority, canonicalFile)?.trim()
+            } catch (_: Exception) {
+                null
+            }
+            val expectedPrefix = "content://$authority/"
+            if (contentUri.isNullOrBlank() ||
+                !contentUri.startsWith(expectedPrefix, ignoreCase = true)
+            ) {
+                return null
+            }
+            grantReadPermissionToMediaPackages(contentUri, packages, granter)
+            return contentUri
+        }
 
         /**
          * Returns true when [raw] uses the Android `content` URI scheme.
@@ -143,7 +291,12 @@ class MediaArtworkHelper(
     private val artworkCacheLock = Any()
 
     fun register(flutterEngine: FlutterEngine) {
-        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME).also { ch ->
+        register(flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    fun register(binaryMessenger: BinaryMessenger) {
+        channel?.setMethodCallHandler(null)
+        channel = MethodChannel(binaryMessenger, CHANNEL_NAME).also { ch ->
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "canOpenContentUri" -> {
@@ -152,7 +305,7 @@ class MediaArtworkHelper(
                             result.success(false)
                             return@setMethodCallHandler
                         }
-                        executor.execute {
+                        submitOrFallback(fallback = { result.success(false) }) {
                             val readable = canOpenContentUri(rawUri) { uriString ->
                                 val parsed = Uri.parse(uriString)
                                 context.contentResolver
@@ -172,7 +325,7 @@ class MediaArtworkHelper(
                             return@setMethodCallHandler
                         }
                         val normalized = rawUri!!.trim()
-                        executor.execute {
+                        submitOrFallback(fallback = { result.success(null) }) {
                             val bytes = readContentArtworkBytes(normalized)
                             mainHandler.post {
                                 result.success(bytes)
@@ -189,10 +342,24 @@ class MediaArtworkHelper(
                         val requestedMax = call.argument<Int>("maxSizePx") ?: DEFAULT_MAX_NOTIFICATION_ART_PX
                         val clampedMax = requestedMax.coerceIn(64, 1024)
                         val normalized = rawUri!!.trim()
-                        executor.execute {
-                            val path = extractAndCacheNotificationArtworkFile(normalized, clampedMax)
+                        submitOrFallback(fallback = { result.success(null) }) {
+                            val shareableUri = extractAndCacheNotificationArtworkFile(normalized, clampedMax)
                             mainHandler.post {
-                                result.success(path)
+                                result.success(shareableUri)
+                            }
+                        }
+                    }
+
+                    "shareNotificationArtworkFile" -> {
+                        val filePath = call.argument<String>("filePath")
+                        if (filePath.isNullOrBlank()) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        submitOrFallback(fallback = { result.success(null) }) {
+                            val shareableUri = shareFileWithSystemUi(filePath)
+                            mainHandler.post {
+                                result.success(shareableUri)
                             }
                         }
                     }
@@ -203,19 +370,61 @@ class MediaArtworkHelper(
         }
     }
 
+    private inline fun submitOrFallback(
+        crossinline fallback: () -> Unit,
+        crossinline task: () -> Unit
+    ) {
+        if (executor.isShutdown) {
+            fallback()
+            return
+        }
+        try {
+            executor.execute { task() }
+        } catch (_: RejectedExecutionException) {
+            fallback()
+        }
+    }
+
+    private fun shareFileWithSystemUi(rawPath: String): String? {
+        val allowedDirs = allowedArtworkDirectories(
+            cacheDir = context.cacheDir,
+            filesDir = context.filesDir,
+        )
+        return shareArtworkFileAsContentUri(
+            rawPath = rawPath,
+            allowedDirs = allowedDirs,
+            packageName = context.packageName,
+            uriBuilder = { authority, canonicalFile ->
+                FileProvider.getUriForFile(context, authority, canonicalFile).toString()
+            },
+            granter = { pkg, uriString ->
+                context.grantUriPermission(
+                    pkg,
+                    Uri.parse(uriString),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            },
+        )
+    }
+
     private fun extractAndCacheNotificationArtworkFile(
         uriString: String,
         maxSizePx: Int,
     ): String? {
-        val cacheDir = File(context.cacheDir, "notification_artwork")
+        val cacheDir = File(context.cacheDir, NOTIFICATION_ARTWORK_DIR_NAME)
         val fileName = cacheFileNameFor(uriString, maxSizePx)
         val target = File(cacheDir, fileName)
 
-        synchronized(artworkCacheLock) {
+        val cachedPath = synchronized(artworkCacheLock) {
             if (target.exists() && target.isFile && target.length() > 0L) {
                 target.setLastModified(System.currentTimeMillis())
-                return target.absolutePath
+                target.absolutePath
+            } else {
+                null
             }
+        }
+        if (cachedPath != null) {
+            return shareFileWithSystemUi(cachedPath)
         }
 
         val rawBytes = readContentArtworkBytes(uriString) ?: return null
@@ -246,7 +455,7 @@ class MediaArtworkHelper(
                 decoded
             }
 
-            synchronized(artworkCacheLock) {
+            val writtenPath = synchronized(artworkCacheLock) {
                 if (!cacheDir.exists() && !cacheDir.mkdirs()) {
                     return null
                 }
@@ -267,8 +476,9 @@ class MediaArtworkHelper(
                 }
                 target.setLastModified(System.currentTimeMillis())
                 pruneCacheDirectory(cacheDir)
-                return target.absolutePath
+                target.absolutePath
             }
+            return shareFileWithSystemUi(writtenPath)
         } catch (_: Exception) {
             return null
         } finally {

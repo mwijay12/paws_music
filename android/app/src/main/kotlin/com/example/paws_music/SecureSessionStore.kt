@@ -8,6 +8,7 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.security.InvalidAlgorithmParameterException
 import java.security.KeyStore
@@ -192,10 +193,16 @@ class SecureSessionStore internal constructor(
     }
 
     private val lock = Any()
+    private var channel: MethodChannel? = null
 
     fun register(flutterEngine: FlutterEngine) {
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
-            .setMethodCallHandler { call, result ->
+        register(flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    fun register(binaryMessenger: BinaryMessenger) {
+        channel?.setMethodCallHandler(null)
+        channel = MethodChannel(binaryMessenger, CHANNEL_NAME).also { ch ->
+            ch.setMethodCallHandler { call, result ->
                 handleMethodCall(
                     method = call.method,
                     key = call.argument<String>("key"),
@@ -205,6 +212,12 @@ class SecureSessionStore internal constructor(
                     onNotImplemented = { result.notImplemented() }
                 )
             }
+        }
+    }
+
+    fun unregister() {
+        channel?.setMethodCallHandler(null)
+        channel = null
     }
 
     internal fun handleMethodCall(

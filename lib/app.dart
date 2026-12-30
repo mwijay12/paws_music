@@ -108,8 +108,10 @@ class ServerQueueHandoffGuard {
       }
     }
 
-    final clampedIdx =
-        serverQueue.selectedIndex.clamp(0, serverQueue.tracks.length - 1);
+    final clampedIdx = serverQueue.selectedIndex.clamp(
+      0,
+      serverQueue.tracks.length - 1,
+    );
     final selectedTrack = serverQueue.tracks[clampedIdx];
     final selectedKey = trackIdentityKey(selectedTrack);
     final currentKey = trackIdentityKey(playerState.currentSong);
@@ -144,10 +146,14 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
       try {
-        _notificationClickSub =
-            AudioService.notificationClicked.listen((clicked) {
+        _notificationClickSub = AudioService.notificationClicked.listen((
+          clicked,
+        ) {
           if (!mounted || !clicked) return;
-          final song = ref.read(audioPlayerServiceProvider).currentState.currentSong;
+          final song = ref
+              .read(audioPlayerServiceProvider)
+              .currentState
+              .currentSong;
           if (song == null) return;
           final currentPath =
               AppRouter.router.routerDelegate.currentConfiguration.uri.path;
@@ -166,9 +172,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
-        unawaited(
-          ref.read(ytmAccountProvider.notifier).rotateCookiesIfDue(),
-        );
+        unawaited(ref.read(ytmAccountProvider.notifier).rotateCookiesIfDue());
         unawaited(_checkServerQueueHandoff());
       }
     } else if (state == AppLifecycleState.paused ||
@@ -211,14 +215,20 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       await playerService.ensureInitialized();
       if (!mounted) return;
       PawsMediaSessionService.attachBrowseDelegate(
-        _RepositoryMediaBrowseDelegate(ref),
+        _RepositoryMediaBrowseDelegate(
+          historyRepository: ref.read(historyRepositoryProvider),
+          favoritesRepository: ref.read(favoritesRepositoryProvider),
+          songRepository: ref.read(songRepositoryProvider),
+          playlistRepository: ref.read(playlistRepositoryProvider),
+        ),
       );
       ref.read(playbackTrackerProvider);
       ref.read(discordRpcServiceProvider);
       unawaited(YouTubeBackend.instance.cleanupOrphanPartFiles());
 
-      final settings =
-          await ref.read(settingsRepositoryProvider).getPlaybackSettings();
+      final settings = await ref
+          .read(settingsRepositoryProvider)
+          .getPlaybackSettings();
       if (!mounted) return;
 
       await playerService.applyPlaybackSettings(
@@ -287,23 +297,26 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
             .read(youtubeBackendProvider)
             .getRelatedTracksForSong(currentSong, limit: 15);
         final filtered = related
-            .where((s) =>
-                !existingIds.contains(s.id) &&
-                !existingPaths.contains(s.filePath))
+            .where(
+              (s) =>
+                  !existingIds.contains(s.id) &&
+                  !existingPaths.contains(s.filePath),
+            )
             .toList(growable: false);
         if (filtered.isNotEmpty) return filtered;
       } catch (_) {}
     }
 
     try {
-      final localCandidates =
-          await ref.read(songRepositoryProvider).getSmartQueueCandidates(
-                seedArtist: currentSong.artist,
-                seedGenre: currentSong.genre,
-                excludeIds: existingIds,
-                excludePaths: existingPaths,
-                limit: 15,
-              );
+      final localCandidates = await ref
+          .read(songRepositoryProvider)
+          .getSmartQueueCandidates(
+            seedArtist: currentSong.artist,
+            seedGenre: currentSong.genre,
+            excludeIds: existingIds,
+            excludePaths: existingPaths,
+            limit: 15,
+          );
       if (localCandidates.isNotEmpty) {
         return localCandidates;
       }
@@ -315,9 +328,11 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
             .read(youtubeBackendProvider)
             .getRelatedTracksForSong(currentSong, limit: 10);
         return related
-            .where((s) =>
-                !existingIds.contains(s.id) &&
-                !existingPaths.contains(s.filePath))
+            .where(
+              (s) =>
+                  !existingIds.contains(s.id) &&
+                  !existingPaths.contains(s.filePath),
+            )
             .toList(growable: false);
       } catch (_) {}
     }
@@ -358,10 +373,9 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
     _checkingServerQueue = true;
     _lastServerQueueCheckAt = now;
     try {
-      final serverQueue = await ref.read(youtubeBackendProvider).getServerQueue(
-            session: session,
-            allowInTest: allowInTest,
-          );
+      final serverQueue = await ref
+          .read(youtubeBackendProvider)
+          .getServerQueue(session: session, allowInTest: allowInTest);
       if (!mounted || serverQueue == null) return;
 
       final persistedLocalAt = await settingsRepo.getYtmLastLocalPlaybackAt();
@@ -388,8 +402,10 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       );
       if (!eligible) return;
 
-      final clampedIdx =
-          serverQueue.selectedIndex.clamp(0, serverQueue.tracks.length - 1);
+      final clampedIdx = serverQueue.selectedIndex.clamp(
+        0,
+        serverQueue.tracks.length - 1,
+      );
       final selectedTrack = serverQueue.tracks[clampedIdx];
       final signature =
           '${ServerQueueHandoffGuard.trackIdentityKey(selectedTrack)}@${serverQueue.watchedAt?.toUtc().millisecondsSinceEpoch ?? 0}';
@@ -428,8 +444,9 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                 final curKey = ServerQueueHandoffGuard.trackIdentityKey(
                   playerService.currentState.currentSong,
                 );
-                final selKey =
-                    ServerQueueHandoffGuard.trackIdentityKey(selectedTrack);
+                final selKey = ServerQueueHandoffGuard.trackIdentityKey(
+                  selectedTrack,
+                );
                 if (curKey != selKey) {
                   await playerService.loadQueuePaused(
                     serverQueue.tracks,
@@ -464,7 +481,8 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider).value ?? ThemeMode.system;
     final appearance =
-        ref.watch(appearanceSettingsProvider).value ?? const AppearanceSettings();
+        ref.watch(appearanceSettingsProvider).value ??
+        const AppearanceSettings();
     final useDynamicColor = ref.watch(useDynamicColorProvider).value ?? true;
     final dynamicSeed = useDynamicColor
         ? ref.watch(materialYouSeedColorProvider).asData?.value
@@ -475,11 +493,11 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
         : AppTheme.buildLightTheme(seedColor: dynamicSeed);
     final darkTheme = appearance.usePureBlack
         ? (dynamicSeed == null
-            ? AppTheme.oledDarkTheme
-            : AppTheme.buildOledDarkTheme(seedColor: dynamicSeed))
+              ? AppTheme.oledDarkTheme
+              : AppTheme.buildOledDarkTheme(seedColor: dynamicSeed))
         : (dynamicSeed == null
-            ? AppTheme.darkTheme
-            : AppTheme.buildDarkTheme(seedColor: dynamicSeed));
+              ? AppTheme.darkTheme
+              : AppTheme.buildDarkTheme(seedColor: dynamicSeed));
 
     return MaterialApp.router(
       title: 'Pawse',
@@ -494,34 +512,37 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
 }
 
 class _RepositoryMediaBrowseDelegate implements PawsMediaBrowseDelegate {
-  const _RepositoryMediaBrowseDelegate(this.ref);
+  const _RepositoryMediaBrowseDelegate({
+    required this.historyRepository,
+    required this.favoritesRepository,
+    required this.songRepository,
+    required this.playlistRepository,
+  });
 
-  final WidgetRef ref;
+  final dynamic historyRepository;
+  final dynamic favoritesRepository;
+  final dynamic songRepository;
+  final dynamic playlistRepository;
 
   @override
   Future<List<Song>> getRecentSongs({int limit = 25}) {
-    return ref
-        .read(historyRepositoryProvider)
-        .getUniqueRecentlyPlayedSongs(limit: limit);
+    return historyRepository.getUniqueRecentlyPlayedSongs(limit: limit);
   }
 
   @override
   Future<List<Song>> getFavoriteSongs({int limit = 50}) async {
-    final songs = await ref.read(favoritesRepositoryProvider).getFavoriteSongs();
+    final songs = await favoritesRepository.getFavoriteSongs();
     return songs.length > limit ? songs.sublist(0, limit) : songs;
   }
 
   @override
   Future<List<Song>> getLocalSongs({int limit = 50}) {
-    return ref.read(songRepositoryProvider).getSongsPage(
-          offset: 0,
-          limit: limit,
-        );
+    return songRepository.getSongsPage(offset: 0, limit: limit);
   }
 
   @override
   Future<List<PawsBrowsePlaylist>> getPlaylists() async {
-    final repo = ref.read(playlistRepositoryProvider);
+    final repo = playlistRepository;
     final playlists = await repo.getAllPlaylists();
     final result = <PawsBrowsePlaylist>[];
     for (final pl in playlists) {
@@ -535,23 +556,21 @@ class _RepositoryMediaBrowseDelegate implements PawsMediaBrowseDelegate {
 
   @override
   Future<List<Song>> getPlaylistSongs(String playlistId) async {
-    final data = await ref
-        .read(playlistRepositoryProvider)
-        .getPlaylistWithSongs(playlistId);
+    final data = await playlistRepository.getPlaylistWithSongs(playlistId);
     return data?.songs ?? const <Song>[];
   }
 
   @override
   Future<List<Song>> searchSongs(String query, {int limit = 25}) {
-    return ref.read(songRepositoryProvider).searchSongsPage(
-          query: query,
-          offset: 0,
-          limit: limit,
-        );
+    return songRepository.searchSongsPage(
+      query: query,
+      offset: 0,
+      limit: limit,
+    );
   }
 
   @override
   Future<Song?> getSongById(String songId) {
-    return ref.read(songRepositoryProvider).getSongById(songId);
+    return songRepository.getSongById(songId);
   }
 }

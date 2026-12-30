@@ -35,25 +35,45 @@ class ResolvedNotificationArtwork {
   int get hashCode => Object.hash(artUri, isFallback, extras['loadThumbnailUri']);
 }
 
+class _CachedContentArtwork {
+  const _CachedContentArtwork({
+    required this.uri,
+    this.localFilePath,
+  });
+
+  final Uri uri;
+  final String? localFilePath;
+}
+
 /// Resolves local, `content://`, network (`http`/`https`), and bundled
 /// fallback artwork for Media Notifications without blocking the UI thread or
 /// re-downloading artwork already stored in [ArtworkDiskCache].
+///
+/// On Android, app-private artwork files are exposed to SystemUI
+/// `MediaDataManager` via least-privilege `FileProvider` `content://` URIs
+/// granted with `FLAG_GRANT_READ_URI_PERMISSION`, avoiding cross-UID
+/// `FileNotFoundException` errors on Android 14+.
 class NotificationArtworkResolver {
   NotificationArtworkResolver({
     ArtworkDiskCache? artworkDiskCache,
     Future<bool> Function(String uri)? contentUriChecker,
     Future<String?> Function(String uri, {int maxSizePx})?
         contentArtworkFileExtractor,
+    Future<String?> Function(String filePath)? shareArtworkFileUri,
     Future<File> Function()? fallbackFileProvider,
     Future<Uint8List> Function()? assetBytesLoader,
     this.maxContentCacheEntries = 256,
     this.maxNotificationArtworkSizePx = 512,
+    @visibleForTesting this.isAndroidOverride,
   })  : _diskCache = artworkDiskCache ?? ArtworkDiskCache.instance,
         _useLegacyContentUriCheckerOnly =
             contentUriChecker != null && contentArtworkFileExtractor == null,
+        _hasCustomShareArtworkCallback = shareArtworkFileUri != null,
         _contentUriChecker = contentUriChecker ?? _defaultContentUriChecker,
         _contentArtworkFileExtractor =
             contentArtworkFileExtractor ?? _defaultContentArtworkFileExtractor,
+        _shareArtworkFileUri =
+            shareArtworkFileUri ?? _defaultShareArtworkFileUri,
         _fallbackFileProvider =
             fallbackFileProvider ?? _defaultFallbackFileProvider,
         _assetBytesLoader = assetBytesLoader ?? _defaultAssetBytesLoader;
@@ -61,6 +81,7 @@ class NotificationArtworkResolver {
   static const MethodChannel _channel =
       MethodChannel('com.example.paws_music/media_artwork');
   static const String fallbackAssetPath = 'assets/images/app_logo.png';
+  static const String notificationArtworkDirName = 'notification_artwork';
   static const String fallbackFileName = 'notification_fallback_artwork.png';
 
   static final NotificationArtworkResolver instance =
@@ -68,18 +89,32 @@ class NotificationArtworkResolver {
 
   final ArtworkDiskCache _diskCache;
   final bool _useLegacyContentUriCheckerOnly;
+  final bool _hasCustomShareArtworkCallback;
+  @visibleForTesting
+  final bool? isAndroidOverride;
   final Future<bool> Function(String uri) _contentUriChecker;
   final Future<String?> Function(String uri, {int maxSizePx})
       _contentArtworkFileExtractor;
+  final Future<String?> Function(String filePath) _shareArtworkFileUri;
   final Future<File> Function() _fallbackFileProvider;
   final Future<Uint8List> Function() _assetBytesLoader;
   final int maxContentCacheEntries;
   final int maxNotificationArtworkSizePx;
 
   final Map<String, bool> _contentUriReadableCache = <String, bool>{};
-  final Map<String, Uri?> _contentArtworkFileCache = <String, Uri?>{};
+  final Map<String, _CachedContentArtwork?> _contentArtworkFileCache =
+      <String, _CachedContentArtwork?>{};
+  final Map<String, Uri> _sharedFileUriCache = <String, Uri>{};
   Future<Uri?>? _fallbackFuture;
   Uri? _cachedFallbackUri;
+  File? _cachedFallbackFile;
+
+  bool get _isRunningOnAndroid =>
+      isAndroidOverride ??
+      (!Platform.environment.containsKey('FLUTTER_TEST') && Platform.isAndroid);
+
+  bool get _shouldPreferContentUri =>
+      _hasCustomShareArtworkCallback || _isRunningOnAndroid;
 
   static Future<bool> _defaultContentUriChecker(String uri) async {
     if (Platform.environment.containsKey('FLUTTER_TEST') || !Platform.isAndroid) {
@@ -116,9 +151,25 @@ class NotificationArtworkResolver {
     }
   }
 
+  static Future<String?> _defaultShareArtworkFileUri(String filePath) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST') || !Platform.isAndroid) {
+      return null;
+    }
+    try {
+      return await _channel.invokeMethod<String>(
+        'shareNotificationArtworkFile',
+        <String, dynamic>{'filePath': filePath},
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<File> _defaultFallbackFileProvider() async {
     final supportDir = await getApplicationSupportDirectory();
-    return File(p.join(supportDir.path, fallbackFileName));
+    return File(
+      p.join(supportDir.path, notificationArtworkDirName, fallbackFileName),
+    );
   }
 
   static Future<Uint8List> _defaultAssetBytesLoader() async {
@@ -132,7 +183,22 @@ class NotificationArtworkResolver {
     final trimmed = artworkPath?.trim();
     if (trimmed == null || trimmed.isEmpty) return;
     _contentUriReadableCache.remove(trimmed);
-    _contentArtworkFileCache.remove(trimmed);
+    final removedContent = _contentArtworkFileCache.remove(trimmed);
+    if (removedContent?.localFilePath != null) {
+      _sharedFileUriCache.remove(removedContent!.localFilePath);
+    }
+    if (ArtworkDiskCache.isNetworkUrl(trimmed)) {
+      final cachedFile = _diskCache.getCachedFileIfPresent(trimmed);
+      if (cachedFile != null) {
+        _sharedFileUriCache.remove(cachedFile.path);
+      }
+    } else {
+      final localPath = _extractLocalFilePath(trimmed);
+      if (localPath != null && localPath.isNotEmpty) {
+        _sharedFileUriCache.remove(localPath);
+      }
+    }
+    _sharedFileUriCache.remove(trimmed);
   }
 
   /// Clears all cached `content://` readability decisions and fallback state.
@@ -140,8 +206,10 @@ class NotificationArtworkResolver {
   void clearCacheForTest() {
     _contentUriReadableCache.clear();
     _contentArtworkFileCache.clear();
+    _sharedFileUriCache.clear();
     _fallbackFuture = null;
     _cachedFallbackUri = null;
+    _cachedFallbackFile = null;
   }
 
   /// Fast synchronous resolution used immediately upon track switch so UI /
@@ -161,6 +229,18 @@ class NotificationArtworkResolver {
     if (ArtworkDiskCache.isNetworkUrl(raw)) {
       final cachedFile = _diskCache.getCachedFileIfPresent(raw);
       if (cachedFile != null) {
+        final sharedUri = _sharedFileUriCache[cachedFile.path];
+        if (sharedUri != null) {
+          return ResolvedNotificationArtwork(
+            artUri: sharedUri,
+            isFallback: false,
+          );
+        }
+        // Defer until async resolve() converts app-private cached artwork to a
+        // granted FileProvider content:// URI on Android.
+        if (_shouldPreferContentUri) {
+          return null;
+        }
         return ResolvedNotificationArtwork(
           artUri: Uri.file(cachedFile.path),
           isFallback: false,
@@ -189,10 +269,10 @@ class NotificationArtworkResolver {
       }
 
       if (_contentArtworkFileCache.containsKey(raw)) {
-        final cachedUri = _contentArtworkFileCache[raw];
-        if (cachedUri != null) {
+        final cachedEntry = _contentArtworkFileCache[raw];
+        if (cachedEntry != null) {
           return ResolvedNotificationArtwork(
-            artUri: cachedUri,
+            artUri: cachedEntry.uri,
             isFallback: false,
           );
         }
@@ -204,6 +284,17 @@ class NotificationArtworkResolver {
         }
       }
       return null;
+    }
+
+    final localPath = _extractLocalFilePath(raw);
+    if (localPath != null && localPath.isNotEmpty) {
+      final sharedUri = _sharedFileUriCache[localPath];
+      if (sharedUri != null) {
+        return ResolvedNotificationArtwork(
+          artUri: sharedUri,
+          isFallback: false,
+        );
+      }
     }
 
     return null;
@@ -222,10 +313,13 @@ class NotificationArtworkResolver {
       try {
         final file = await _diskCache.getOrFetch(raw);
         if (file != null && await file.exists() && await file.length() > 0) {
-          return ResolvedNotificationArtwork(
-            artUri: Uri.file(file.path),
-            isFallback: false,
-          );
+          final artUri = await _shareLocalFileUri(file);
+          if (artUri != null) {
+            return ResolvedNotificationArtwork(
+              artUri: artUri,
+              isFallback: false,
+            );
+          }
         }
       } catch (_) {}
       return resolveFallback();
@@ -259,10 +353,13 @@ class NotificationArtworkResolver {
       try {
         final file = File(filePath);
         if (await file.exists() && await file.length() > 0) {
-          return ResolvedNotificationArtwork(
-            artUri: Uri.file(file.path),
-            isFallback: false,
-          );
+          final artUri = await _shareLocalFileUri(file);
+          if (artUri != null) {
+            return ResolvedNotificationArtwork(
+              artUri: artUri,
+              isFallback: false,
+            );
+          }
         }
       } catch (_) {}
     }
@@ -270,18 +367,25 @@ class NotificationArtworkResolver {
     return resolveFallback();
   }
 
-  /// Materializes and returns a `file://` URI pointing to the bundled Pawse
-  /// artwork PNG so Android Media Notification & Lock Screen always show clean
-  /// artwork even when a track has no embedded cover.
+  /// Materializes and returns a shareable `content://` (or `file://` off
+  /// Android) URI pointing to the bundled Pawse artwork PNG so Android Media
+  /// Notification & Lock Screen always show clean artwork even when a track
+  /// has no embedded cover.
   Future<ResolvedNotificationArtwork> resolveFallback() async {
-    final cached = _cachedFallbackUri;
-    if (cached != null) {
+    final cachedUri = _cachedFallbackUri;
+    final cachedFile = _cachedFallbackFile;
+    if (cachedUri != null && cachedFile != null) {
       try {
-        final f = File(cached.toFilePath());
-        if (await f.exists() && await f.length() > 0) {
-          return ResolvedNotificationArtwork(artUri: cached, isFallback: true);
+        if (await cachedFile.exists() && await cachedFile.length() > 0) {
+          return ResolvedNotificationArtwork(
+            artUri: cachedUri,
+            isFallback: true,
+          );
         }
       } catch (_) {}
+      _cachedFallbackUri = null;
+      _cachedFallbackFile = null;
+      _sharedFileUriCache.remove(cachedFile.path);
     }
 
     final pending = _fallbackFuture ??= _ensureFallbackFileUri();
@@ -302,18 +406,17 @@ class NotificationArtworkResolver {
   Future<Uri?> _ensureFallbackFileUri() async {
     try {
       final file = await _fallbackFileProvider();
-      if (await file.exists() && await file.length() > 0) {
-        final uri = Uri.file(file.path);
-        _cachedFallbackUri = uri;
-        return uri;
+      if (!await file.exists() || await file.length() <= 0) {
+        final bytes = await _assetBytesLoader();
+        if (bytes.isEmpty) return null;
+        if (!await file.parent.exists()) {
+          await file.parent.create(recursive: true);
+        }
+        await file.writeAsBytes(bytes, flush: true);
       }
-      final bytes = await _assetBytesLoader();
-      if (bytes.isEmpty) return null;
-      if (!await file.parent.exists()) {
-        await file.parent.create(recursive: true);
-      }
-      await file.writeAsBytes(bytes, flush: true);
-      final uri = Uri.file(file.path);
+      final uri = await _shareLocalFileUri(file);
+      if (uri == null) return null;
+      _cachedFallbackFile = file;
       _cachedFallbackUri = uri;
       return uri;
     } catch (_) {
@@ -321,44 +424,109 @@ class NotificationArtworkResolver {
     }
   }
 
-  Future<Uri?> _resolveContentArtworkFileUri(String uri) async {
-    if (_contentArtworkFileCache.containsKey(uri)) {
-      final cached = _contentArtworkFileCache.remove(uri);
-      _contentArtworkFileCache[uri] = cached;
-      if (cached != null) {
-        try {
-          final file = File(cached.toFilePath());
-          if (await file.exists() && await file.length() > 0) {
-            return cached;
-          }
-        } catch (_) {}
-        _contentArtworkFileCache.remove(uri);
-      } else {
-        return null;
-      }
+  Future<Uri?> _shareLocalFileUri(File file) async {
+    final path = file.path;
+    final cached = _sharedFileUriCache.remove(path);
+    if (cached != null) {
+      _sharedFileUriCache[path] = cached;
+      return cached;
     }
 
-    Uri? resolvedUri;
+    Uri? resolved;
     try {
-      final filePath = await _contentArtworkFileExtractor(
-        uri,
-        maxSizePx: maxNotificationArtworkSizePx,
-      );
-      if (filePath != null && filePath.isNotEmpty) {
-        final file = File(filePath);
-        if (await file.exists() && await file.length() > 0) {
-          resolvedUri = Uri.file(file.path);
+      final shared = await _shareArtworkFileUri(path);
+      final trimmed = shared?.trim();
+      if (trimmed != null && _isContentUri(trimmed)) {
+        final parsed = Uri.tryParse(trimmed);
+        if (parsed != null && parsed.scheme.toLowerCase() == 'content') {
+          resolved = parsed;
         }
       }
     } catch (_) {
-      resolvedUri = null;
+      resolved = null;
     }
 
-    _contentArtworkFileCache[uri] = resolvedUri;
+    if (resolved == null) {
+      // On Android, never emit an unreadable app-private `/data/...` file:// URI
+      // that causes SystemUI MediaDataManager FileNotFoundException across UIDs.
+      if (_isRunningOnAndroid && isAndroidAppPrivatePath(path)) {
+        return null;
+      }
+      resolved = Uri.file(path);
+    }
+
+    _cacheSharedFileUri(path, resolved);
+    return resolved;
+  }
+
+  void _cacheSharedFileUri(String filePath, Uri uri) {
+    _sharedFileUriCache.remove(filePath);
+    _sharedFileUriCache[filePath] = uri;
+    while (_sharedFileUriCache.length > maxContentCacheEntries) {
+      _sharedFileUriCache.remove(_sharedFileUriCache.keys.first);
+    }
+  }
+
+  Future<Uri?> _resolveContentArtworkFileUri(String uri) async {
+    if (_contentArtworkFileCache.containsKey(uri)) {
+      final cached = _contentArtworkFileCache.remove(uri);
+      if (cached == null) {
+        _contentArtworkFileCache[uri] = null;
+        return null;
+      }
+      final localPath = cached.localFilePath;
+      if (localPath == null) {
+        _contentArtworkFileCache[uri] = cached;
+        return cached.uri;
+      }
+      try {
+        final file = File(localPath);
+        if (await file.exists() && await file.length() > 0) {
+          _contentArtworkFileCache[uri] = cached;
+          return cached.uri;
+        }
+      } catch (_) {}
+      _sharedFileUriCache.remove(localPath);
+    }
+
+    _CachedContentArtwork? resolvedEntry;
+    try {
+      final extracted = await _contentArtworkFileExtractor(
+        uri,
+        maxSizePx: maxNotificationArtworkSizePx,
+      );
+      final trimmed = extracted?.trim();
+      if (trimmed != null && trimmed.isNotEmpty) {
+        if (_isContentUri(trimmed)) {
+          final parsed = Uri.tryParse(trimmed);
+          if (parsed != null && parsed.scheme.toLowerCase() == 'content') {
+            resolvedEntry = _CachedContentArtwork(uri: parsed);
+          }
+        } else {
+          final localPath = _extractLocalFilePath(trimmed);
+          if (localPath != null && localPath.isNotEmpty) {
+            final file = File(localPath);
+            if (await file.exists() && await file.length() > 0) {
+              final sharedUri = await _shareLocalFileUri(file);
+              if (sharedUri != null) {
+                resolvedEntry = _CachedContentArtwork(
+                  uri: sharedUri,
+                  localFilePath: file.path,
+                );
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {
+      resolvedEntry = null;
+    }
+
+    _contentArtworkFileCache[uri] = resolvedEntry;
     while (_contentArtworkFileCache.length > maxContentCacheEntries) {
       _contentArtworkFileCache.remove(_contentArtworkFileCache.keys.first);
     }
-    return resolvedUri;
+    return resolvedEntry?.uri;
   }
 
   Future<bool> _isContentUriReadable(String uri) async {
@@ -382,6 +550,13 @@ class NotificationArtworkResolver {
 
   static bool _isContentUri(String raw) =>
       raw.toLowerCase().startsWith('content://');
+
+  @visibleForTesting
+  static bool isAndroidAppPrivatePath(String filePath) {
+    final normalized = filePath.replaceAll('\\', '/');
+    return normalized.startsWith('/data/user/') ||
+        normalized.startsWith('/data/data/');
+  }
 
   static String? _extractLocalFilePath(String raw) {
     if (raw.toLowerCase().startsWith('file://')) {

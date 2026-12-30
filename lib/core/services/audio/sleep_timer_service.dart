@@ -19,7 +19,8 @@ class SleepTimerService {
 
   Stream<Duration?> get remainingStream => _remainingController.stream;
   Duration? get remaining => _remainingController.value;
-  bool get isActive => _remainingController.value != null || _isStopAfterCurrentSong;
+  bool get isActive =>
+      _remainingController.value != null || _isStopAfterCurrentSong;
 
   bool _isStopAfterCurrentSong = false;
   bool get isStopAfterCurrentSong => _isStopAfterCurrentSong;
@@ -58,7 +59,8 @@ class SleepTimerService {
         _countdownTimer?.cancel();
         _countdownTimer = null;
         _emitRemaining(null);
-        if (!_isFadingOut || AudioPlayerService.instance.currentState.isPlaying) {
+        if (!_isFadingOut ||
+            AudioPlayerService.instance.currentState.isPlaying) {
           _executeStop();
         }
         _isFadingOut = false;
@@ -79,12 +81,22 @@ class SleepTimerService {
       if (_targetSongId == null && state.currentSong != null) {
         _targetSongId = state.currentSong!.id;
       } else if (_targetSongId != null &&
-          (state.currentSong == null || state.currentSong!.id != _targetSongId)) {
+          (state.currentSong == null ||
+              state.currentSong!.id != _targetSongId)) {
         // Song changed or playback finished
         cancel();
         _executeStop();
       }
     });
+  }
+
+  void clearStopAfterCurrentSong() {
+    if (!_isStopAfterCurrentSong) return;
+    _songChangeSubscription?.cancel();
+    _songChangeSubscription = null;
+    _targetSongId = null;
+    _isStopAfterCurrentSong = false;
+    _emitRemaining(null);
   }
 
   void cancel() {

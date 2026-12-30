@@ -7,6 +7,7 @@ import androidx.javascriptengine.IsolateStartupParameters
 import androidx.javascriptengine.JavaScriptIsolate
 import androidx.javascriptengine.JavaScriptSandbox
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.io.Closeable
@@ -201,7 +202,12 @@ class YouTubeChallengeSolver(
     private var cachedPreprocessedPlayer: String? = null
 
     fun register(flutterEngine: FlutterEngine) {
-        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME).also { ch ->
+        register(flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    fun register(binaryMessenger: BinaryMessenger) {
+        channel?.setMethodCallHandler(null)
+        channel = MethodChannel(binaryMessenger, CHANNEL_NAME).also { ch ->
             ch.setMethodCallHandler { call, result ->
                 if (disposed) {
                     result.error(ERROR_SOLVER, "Solver has been disposed", null)

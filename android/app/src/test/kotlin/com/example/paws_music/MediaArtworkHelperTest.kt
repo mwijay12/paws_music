@@ -3,6 +3,8 @@ package com.example.paws_music
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -88,6 +90,208 @@ class MediaArtworkHelperTest {
             assertTrue(new3.exists())
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resolveAllowedArtworkFileAcceptsOnlyAllowedSubdirectoriesAndRejectsSecrets() {
+        val root = Files.createTempDirectory("media_artwork_scope_test").toFile()
+        try {
+            val cacheDir = File(root, "cache").apply { mkdirs() }
+            val filesDir = File(root, "files").apply { mkdirs() }
+            val appFlutterDir = File(root, "app_flutter").apply { mkdirs() }
+
+            val notifCacheArt = File(cacheDir, "notification_artwork/abc123.jpg").apply {
+                parentFile!!.mkdirs()
+                writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            val netCacheArt = File(cacheDir, "artwork_cache/def456.img").apply {
+                parentFile!!.mkdirs()
+                writeBytes(byteArrayOf(5, 6, 7, 8))
+            }
+            val fallbackFilesArt = File(filesDir, "notification_artwork/notification_fallback_artwork.png").apply {
+                parentFile!!.mkdirs()
+                writeBytes(byteArrayOf(9, 10, 11, 12))
+            }
+            val customFilesArt = File(filesDir, "custom_artwork/song_1.jpg").apply {
+                parentFile!!.mkdirs()
+                writeBytes(byteArrayOf(13, 14, 15, 16))
+            }
+
+            val rootDb = File(filesDir, "paws_music.sqlite").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val flutterDb = File(appFlutterDir, "paws_music.sqlite").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val apkUpdate = File(cacheDir, "updates/pawse.apk").apply {
+                parentFile!!.mkdirs()
+                writeBytes(byteArrayOf(1, 2, 3))
+            }
+            val siblingPrefixDir = File(filesDir, "notification_artwork_evil/leak.jpg").apply {
+                parentFile!!.mkdirs()
+                writeBytes(byteArrayOf(1, 2, 3))
+            }
+            val zeroByteArt = File(cacheDir, "notification_artwork/empty.jpg").apply { createNewFile() }
+
+            val allowedDirs = MediaArtworkHelper.allowedArtworkDirectories(cacheDir, filesDir)
+
+            // Valid files inside the 4 least-privilege artwork subdirectories succeed
+            assertEquals(
+                notifCacheArt.canonicalFile,
+                MediaArtworkHelper.resolveAllowedArtworkFile(notifCacheArt.absolutePath, allowedDirs),
+            )
+            assertEquals(
+                netCacheArt.canonicalFile,
+                MediaArtworkHelper.resolveAllowedArtworkFile(netCacheArt.absolutePath, allowedDirs),
+            )
+            assertEquals(
+                fallbackFilesArt.canonicalFile,
+                MediaArtworkHelper.resolveAllowedArtworkFile(fallbackFilesArt.absolutePath, allowedDirs),
+            )
+            assertEquals(
+                customFilesArt.canonicalFile,
+                MediaArtworkHelper.resolveAllowedArtworkFile(customFilesArt.toURI().toString(), allowedDirs),
+            )
+
+            // Fail closed on databases, updates, traversal, sibling prefix, empty, missing, and non-file schemes
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile(rootDb.absolutePath, allowedDirs))
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile(flutterDb.absolutePath, allowedDirs))
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile(apkUpdate.absolutePath, allowedDirs))
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile(siblingPrefixDir.absolutePath, allowedDirs))
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile(zeroByteArt.absolutePath, allowedDirs))
+            assertNull(
+                MediaArtworkHelper.resolveAllowedArtworkFile(
+                    "${fallbackFilesArt.parentFile!!.absolutePath}${File.separator}..${File.separator}paws_music.sqlite",
+                    allowedDirs,
+                )
+            )
+            assertNull(
+                MediaArtworkHelper.resolveAllowedArtworkFile(
+                    File(cacheDir, "notification_artwork/does_not_exist.jpg").absolutePath,
+                    allowedDirs,
+                )
+            )
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile(notifCacheArt.parentFile!!.absolutePath, allowedDirs))
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile("https://example.com/cover.jpg", allowedDirs))
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile("content://media/external/audio/albumart/1", allowedDirs))
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile("${notifCacheArt.absolutePath}\u0000.jpg", allowedDirs))
+            assertNull(MediaArtworkHelper.resolveAllowedArtworkFile("   ", allowedDirs))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun shareArtworkFileAsContentUriBuildsExpectedAuthorityAndGrantsSystemUiDespiteOptionalFailures() {
+        val root = Files.createTempDirectory("media_artwork_share_test").toFile()
+        try {
+            val cacheDir = File(root, "cache").apply { mkdirs() }
+            val filesDir = File(root, "files").apply { mkdirs() }
+            val artFile = File(cacheDir, "notification_artwork/track_cover.jpg").apply {
+                parentFile!!.mkdirs()
+                writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()))
+            }
+            val allowedDirs = MediaArtworkHelper.allowedArtworkDirectories(cacheDir, filesDir)
+
+            val grantedPairs = mutableListOf<Pair<String, String>>()
+            val sharedUri = MediaArtworkHelper.shareArtworkFileAsContentUri(
+                rawPath = artFile.absolutePath,
+                allowedDirs = allowedDirs,
+                packageName = "com.example.paws_music",
+                uriBuilder = { authority, canonicalFile ->
+                    assertEquals("com.example.paws_music.app_updater.fileprovider", authority)
+                    assertEquals(artFile.canonicalFile, canonicalFile)
+                    "content://$authority/notification_artwork/${canonicalFile.name}"
+                },
+                granter = { pkg, uri ->
+                    if (pkg == "com.google.android.projection.gearhead") {
+                        throw SecurityException("Android Auto not installed")
+                    }
+                    grantedPairs.add(pkg to uri)
+                },
+            )
+
+            assertNotNull(sharedUri)
+            assertEquals(
+                "content://com.example.paws_music.app_updater.fileprovider/notification_artwork/track_cover.jpg",
+                sharedUri,
+            )
+            assertTrue(sharedUri!!.startsWith("content://"))
+            assertFalse(sharedUri.startsWith("file://"))
+            assertTrue(grantedPairs.any { it.first == "com.android.systemui" && it.second == sharedUri })
+            assertTrue(grantedPairs.any { it.first == "com.google.android.gms" && it.second == sharedUri })
+            assertEquals(2, grantedPairs.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun shareArtworkFileAsContentUriFailsClosedOnDisallowedFileMissingFileOrNonContentUri() {
+        val root = Files.createTempDirectory("media_artwork_failclosed_test").toFile()
+        try {
+            val cacheDir = File(root, "cache").apply { mkdirs() }
+            val filesDir = File(root, "files").apply { mkdirs() }
+            val artFile = File(cacheDir, "artwork_cache/cover.img").apply {
+                parentFile!!.mkdirs()
+                writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            val secretDb = File(filesDir, "paws_music.sqlite").apply {
+                writeBytes(byteArrayOf(9, 9, 9))
+            }
+            val allowedDirs = MediaArtworkHelper.allowedArtworkDirectories(cacheDir, filesDir)
+
+            var grantCount = 0
+            // 1. Secret DB rejected before uriBuilder/granter ever run
+            assertNull(
+                MediaArtworkHelper.shareArtworkFileAsContentUri(
+                    rawPath = secretDb.absolutePath,
+                    allowedDirs = allowedDirs,
+                    packageName = "com.example.paws_music",
+                    uriBuilder = { authority, file -> "content://$authority/leak/${file.name}" },
+                    granter = { _, _ -> grantCount++ },
+                )
+            )
+            // 2. Missing file returns null without granting
+            assertNull(
+                MediaArtworkHelper.shareArtworkFileAsContentUri(
+                    rawPath = File(cacheDir, "artwork_cache/missing.img").absolutePath,
+                    allowedDirs = allowedDirs,
+                    packageName = "com.example.paws_music",
+                    uriBuilder = { authority, file -> "content://$authority/artwork_cache/${file.name}" },
+                    granter = { _, _ -> grantCount++ },
+                )
+            )
+            // 3. file:// URI returned by buggy builder is rejected and never granted
+            assertNull(
+                MediaArtworkHelper.shareArtworkFileAsContentUri(
+                    rawPath = artFile.absolutePath,
+                    allowedDirs = allowedDirs,
+                    packageName = "com.example.paws_music",
+                    uriBuilder = { _, file -> file.toURI().toString() },
+                    granter = { _, _ -> grantCount++ },
+                )
+            )
+            // 4. Wrong authority content:// URI is rejected and never granted
+            assertNull(
+                MediaArtworkHelper.shareArtworkFileAsContentUri(
+                    rawPath = artFile.absolutePath,
+                    allowedDirs = allowedDirs,
+                    packageName = "com.example.paws_music",
+                    uriBuilder = { _, file -> "content://other.pkg.provider/artwork_cache/${file.name}" },
+                    granter = { _, _ -> grantCount++ },
+                )
+            )
+            // 5. Exception thrown by FileProvider returns null gracefully
+            assertNull(
+                MediaArtworkHelper.shareArtworkFileAsContentUri(
+                    rawPath = artFile.absolutePath,
+                    allowedDirs = allowedDirs,
+                    packageName = "com.example.paws_music",
+                    uriBuilder = { _, _ -> throw IllegalArgumentException("Unconfigured path") },
+                    granter = { _, _ -> grantCount++ },
+                )
+            )
+            assertEquals(0, grantCount)
+        } finally {
+            root.deleteRecursively()
         }
     }
 }

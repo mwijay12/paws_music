@@ -43,16 +43,17 @@ class AudioEffectsCapabilities {
     final bass = map['bassBoostSupported'] as bool? ?? false;
     final virt = map['virtualizerSupported'] as bool? ?? false;
     final rev = map['reverbSupported'] as bool? ?? false;
-    final any = map['isHardwareSupported'] as bool? ??
+    final any =
+        map['isHardwareSupported'] as bool? ??
         (eq || loudness || bass || virt || rev);
     final rawMinDb = map['eqMinDecibels'];
     final rawMaxDb = map['eqMaxDecibels'];
     final rawFreqs = map['eqCenterFrequenciesHz'];
     final freqs = rawFreqs is List
         ? rawFreqs
-            .whereType<num>()
-            .map((e) => e.toDouble())
-            .toList(growable: false)
+              .whereType<num>()
+              .map((e) => e.toDouble())
+              .toList(growable: false)
         : const <double>[];
     return AudioEffectsCapabilities(
       equalizerSupported: eq,
@@ -61,7 +62,7 @@ class AudioEffectsCapabilities {
       virtualizerSupported: virt,
       reverbSupported: rev,
       isHardwareSupported: any,
-      hasProbedHardware: hasProbedHardware,
+      hasProbedHardware: map['hasProbedHardware'] as bool? ?? hasProbedHardware,
       eqMinDecibels: rawMinDb is num ? rawMinDb.toDouble() : null,
       eqMaxDecibels: rawMaxDb is num ? rawMaxDb.toDouble() : null,
       eqCenterFrequenciesHz: freqs,
@@ -85,17 +86,17 @@ class AudioEffectsCapabilities {
 
   @override
   int get hashCode => Object.hash(
-        equalizerSupported,
-        loudnessSupported,
-        bassBoostSupported,
-        virtualizerSupported,
-        reverbSupported,
-        isHardwareSupported,
-        hasProbedHardware,
-        eqMinDecibels,
-        eqMaxDecibels,
-        Object.hashAll(eqCenterFrequenciesHz),
-      );
+    equalizerSupported,
+    loudnessSupported,
+    bassBoostSupported,
+    virtualizerSupported,
+    reverbSupported,
+    isHardwareSupported,
+    hasProbedHardware,
+    eqMinDecibels,
+    eqMaxDecibels,
+    Object.hashAll(eqCenterFrequenciesHz),
+  );
 }
 
 /// Combined DSP status across AndroidEqualizer and native AudioEffect APIs.
@@ -130,13 +131,13 @@ class AudioEffectsStatus {
 
   @override
   int get hashCode => Object.hash(
-        equalizerSupported,
-        bassBoostSupported,
-        virtualizerSupported,
-        reverbSupported,
-        isHardwareSupported,
-        hasProbedHardware,
-      );
+    equalizerSupported,
+    bassBoostSupported,
+    virtualizerSupported,
+    reverbSupported,
+    isHardwareSupported,
+    hasProbedHardware,
+  );
 }
 
 /// Injectable delegate for native Android DSP effects so unit tests can mock
@@ -165,8 +166,9 @@ abstract class NativeAudioEffectsDelegate {
 }
 
 class _MethodChannelAudioEffectsDelegate implements NativeAudioEffectsDelegate {
-  static const MethodChannel _channel =
-      MethodChannel('com.example.paws_music/audio_effects');
+  static const MethodChannel _channel = MethodChannel(
+    'com.example.paws_music/audio_effects',
+  );
 
   @override
   Future<AudioEffectsCapabilities> attachSession(int audioSessionId) async {
@@ -191,15 +193,13 @@ class _MethodChannelAudioEffectsDelegate implements NativeAudioEffectsDelegate {
     required int reverbPreset,
   }) async {
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>(
-        'setEffects',
-        <String, dynamic>{
-          'enabled': enabled,
-          'bassBoost': bassBoost,
-          'virtualizer': virtualizer,
-          'reverbPreset': reverbPreset,
-        },
-      );
+      final result = await _channel
+          .invokeMapMethod<String, dynamic>('setEffects', <String, dynamic>{
+            'enabled': enabled,
+            'bassBoost': bassBoost,
+            'virtualizer': virtualizer,
+            'reverbPreset': reverbPreset,
+          });
       return AudioEffectsCapabilities.fromMap(result);
     } on MissingPluginException {
       return const AudioEffectsCapabilities();
@@ -216,10 +216,7 @@ class _MethodChannelAudioEffectsDelegate implements NativeAudioEffectsDelegate {
     try {
       final result = await _channel.invokeMethod<dynamic>(
         'setEqualizer',
-        <String, dynamic>{
-          'enabled': enabled,
-          'bands': bands,
-        },
+        <String, dynamic>{'enabled': enabled, 'bands': bands},
       );
       if (result is Map) {
         return AudioEffectsCapabilities.fromMap(result);
@@ -240,10 +237,7 @@ class _MethodChannelAudioEffectsDelegate implements NativeAudioEffectsDelegate {
     try {
       final result = await _channel.invokeMethod<dynamic>(
         'setLoudnessGain',
-        <String, dynamic>{
-          'enabled': enabled,
-          'targetGainDb': targetGainDb,
-        },
+        <String, dynamic>{'enabled': enabled, 'targetGainDb': targetGainDb},
       );
       if (result is Map) {
         return AudioEffectsCapabilities.fromMap(result);
@@ -272,7 +266,7 @@ class _MethodChannelAudioEffectsDelegate implements NativeAudioEffectsDelegate {
 /// Virtualizer, and PresetReverb AudioEffect APIs.
 class NativeAudioEffectsService {
   NativeAudioEffectsService({NativeAudioEffectsDelegate? delegate})
-      : _delegate = delegate ?? _MethodChannelAudioEffectsDelegate();
+    : _delegate = delegate ?? _MethodChannelAudioEffectsDelegate();
 
   static final NativeAudioEffectsService instance = NativeAudioEffectsService();
 
@@ -345,8 +339,9 @@ class NativeAudioEffectsService {
     if (!_supportsChannelCalls) {
       return _lastCapabilities;
     }
-    final safeGain =
-        targetGainDb.isFinite ? targetGainDb.clamp(0.0, 15.0).toDouble() : 0.0;
+    final safeGain = targetGainDb.isFinite
+        ? targetGainDb.clamp(0.0, 15.0).toDouble()
+        : 0.0;
     _lastCapabilities = await _delegate.setLoudnessGain(
       enabled: enabled,
       targetGainDb: safeGain,
